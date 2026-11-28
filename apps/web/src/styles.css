@@ -122,7 +122,6 @@ a { color: var(--primary); text-decoration: none; }
 .value { font-size: 1.15rem; font-weight: 600; }
 .raw { font-size: 0.85rem; font-weight: 400; color: var(--muted); }
 .value-corrected { color: var(--ok); cursor: pointer; }
-.value-note { margin-left: 0.5rem; font-size: 0.8rem; font-weight: 500; color: var(--muted); }
 .value-secondary { font-size: 0.9rem; font-weight: 400; text-decoration: line-through; text-decoration-color: rgba(0, 0, 0, 0.25); }
 .value-secondary .raw, .value-secondary .muted { text-decoration: none; }
 .gap-reason.secondary { color: var(--muted); }
