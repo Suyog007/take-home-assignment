@@ -194,6 +194,17 @@ documents 1─* document_versions 1─1 extractions 1─* llm_calls
   - unique `(value_id, based_on_review_id) NULLS NOT DISTINCT` — backstop for the optimistic-concurrency 409, including two "first" reviews.
 - Postgres/Redis host ports 55432/56379 so a local install on the default ports can't shadow compose.
 
+## 19. Core rules (M2)
+
+- **Matching normalization** (both sides, identical): whitespace runs → one space, trim, curly quotes → straight, dash variants → `-`, NFKC (ligatures, NBSP), invisible chars dropped. Case, letters and digits never change. Each normalized char keeps its source index, so **stored `evidence` is the exact source slice** (original line breaks) and `evidence_start/end` are source positions.
+- **Minimum quote length 6** normalized chars (`MIN_EVIDENCE_LENGTH`). The raw value must be inside the quote. First occurrence is used for positions; the occurrence count is reported.
+- **Normalization** (string ops, no floats): dates → ISO (named months, ISO, numeric only when day/month order is unambiguous — otherwise a gap); money → decimal string with ≥2 decimals + currency (`$`→USD, `€`→EUR, `£`→GBP, or an ISO code), formats that would need guessing (European `1.234,50`) are refused; number → digits or English words (`twenty-four (24)` → `24`); percent → number as written (`4.2%` → `4.2`). Several different numbers in one value → gap.
+- **Gap reasons** are prefixed by cause: `not found in document:` (model said so), `evidence rejected:`, `value rejected:`, `missing from the model's response`.
+- **LLM output**: exactly the expected fields; blank strings read as null; either/or violation or wrong shape → invalid response (attempt fails, retried), never patched.
+- **Carry-over order**: no previous → gap → previous was a gap → evidence changed → value changed → previous unreviewed → carried over.
+- Field definitions are a TS constant in core; a test fails if they drift from `fixtures/expected-fields.json`.
+- Core tests run on unpdf 2.2.2 text snapshots (`packages/core/test/fixtures/*.txt`); the worker's parser test (M4) asserts the parser still produces them byte for byte.
+
 ## Design review amendments (2026-11-28)
 
 All open items from the first design review were accepted; the sections above already include them.
