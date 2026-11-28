@@ -41,7 +41,7 @@ docker compose exec redis redis-cli FLUSHALL && docker compose restart   # nothi
 docker compose up -d worker                                    # back to the real model from .env
 ```
 
-`FAKE_LLM_MODE=provider_error | invalid_json | hallucinate` exercises retries, invalid responses and the evidence check.
+`FAKE_LLM_MODE=provider_error | invalid_json | hallucinate` exercises retries, invalid responses and the evidence check. `hallucinate` only invents `median_household_income`, so it only does something on a **market report** (upload `fixtures/documents/market-report-excerpt-001.pdf` as type *market report*): the invented quote is rejected and the field stays a gap, with the claimed quote in the reason.
 
 ---
 
