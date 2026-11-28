@@ -150,6 +150,18 @@ reconciler (worker boot + every 15 s):
 - **Single-page fixtures.** Long documents would need chunking and per-page evidence positions.
 - **One prompt for all types.** Next: an eval set per document type that runs on every prompt change (`PROMPT_VERSION` is already stored on every extraction).
 
+## Known limitations
+
+Found in end-to-end QA and left as they are for now. None loses data or leaves a document stuck; each says what you'd see and what I'd change.
+
+- **A Postgres restart costs an attempt.** If Postgres restarts while an attempt is running, the worker's next query fails (`57P01`) and recording that failure fails on the same dead connection. The document stays `extracting`, with no error shown, until the lease expires (~90 s); the next attempt then succeeds. *Next:* catch errors while recording a failure, and retry that write on a fresh connection.
+- **`docker compose restart` mid-extraction can take ~20 s and use up an attempt.** Compose stops Postgres at the same moment as the worker, so the running attempt can't finish inside the 20 s grace period; it's released and redone as the next attempt (same cause as above). The document always completes.
+- **An LLM call interrupted by a kill or shutdown leaves no `llm_calls` row.** Rows are written when a call returns, so a call cut off mid-flight isn't in the history (the next attempt's call is). *Next:* insert the row before calling and update it afterwards.
+- **The prompt's delimiters aren't escaped.** A document containing the literal `<<<DOCUMENT_TEXT_END>>>` could step outside the "untrusted data" framing. Evidence verification still rejects any value whose quote isn't verbatim in the text. *Next:* strip or escape the delimiter in the document text.
+- **A new version isn't checked against the document's type.** Any PDF can be uploaded as a new version (an invoice PDF as version 2 of a market report is accepted); it's extracted with the document's fields and mostly comes back as gaps.
+- **"Gap = `value: null`" in the brief maps to several fields here.** A gap has `isGap: true` and a `gapReason`, with `rawValue`, `normalizedValue` and `effectiveValue.value` all `null`; there's no single field called `value`.
+- **PDF parsing has no timeout.** A pathological PDF could block the worker's event loop (and its heartbeats) while pdf.js parses it; the lease then expires and the attempt is retried, up to 3 times. *Next:* parse in a worker thread with a time limit.
+
 ## At 10,000 documents
 
 - **Reads:** `GET /documents` loads every document and its values; it needs pagination plus progress counts kept on the version row (or a materialized view) instead of computed per request.
