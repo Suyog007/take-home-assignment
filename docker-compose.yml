@@ -71,5 +71,35 @@ services:
       retries: 20
     restart: unless-stopped
 
+  worker:
+    build:
+      context: .
+      args:
+        PACKAGE: "@lomi/worker"
+    environment:
+      DATABASE_URL: postgresql://lomi:lomi@postgres:5432/lomi
+      REDIS_URL: redis://redis:6379
+      # From .env (or the shell). No key → extractions fail visibly with "LLM not configured".
+      LLM_PROVIDER: ${LLM_PROVIDER:-fireworks}
+      FIREWORKS_API_KEY: ${FIREWORKS_API_KEY:-}
+      LLM_MODEL: ${LLM_MODEL:-}
+      FALLBACK_MODEL: ${FALLBACK_MODEL:-}
+      # Fake provider only (LLM_PROVIDER=fake): slow mode / failure modes for testing.
+      FAKE_LLM_DELAY_MS: ${FAKE_LLM_DELAY_MS:-0}
+      FAKE_LLM_MODE: ${FAKE_LLM_MODE:-normal}
+      # FAKE_LLM_DELAY_MS can exceed the default 60s LLM timeout in slow-mode testing.
+      LLM_TIMEOUT_MS: ${LLM_TIMEOUT_MS:-60000}
+      LEASE_MS: ${LEASE_MS:-90000}
+      SHUTDOWN_GRACE_MS: "20000"
+    command: ["node", "dist/main.js"]
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+      redis:
+        condition: service_started
+    # Longer than SHUTDOWN_GRACE_MS, so a graceful stop is never cut short by SIGKILL.
+    stop_grace_period: 30s
+    restart: unless-stopped
+
 volumes:
   pgdata:
