@@ -5,7 +5,7 @@ import type { LlmProvider } from "./types.js";
 export type { LlmCallResult, LlmErrorKind, LlmProvider } from "./types.js";
 
 export const LLM_NOT_CONFIGURED_MESSAGE =
-  "LLM not configured: set FIREWORKS_API_KEY in .env, restart the worker (docker compose up -d worker), then click Retry";
+  "LLM not configured: set FIREWORKS_API_KEY in .env and restart the worker (docker compose up -d worker); documents that failed for this reason are retried automatically";
 
 /** Fireworks with no API key: every extraction fails visibly instead of being silently faked. */
 function notConfiguredProvider(name: string, reason: string): LlmProvider {

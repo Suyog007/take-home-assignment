@@ -5,6 +5,7 @@ import { seedFixtures } from "@lomi/db";
 import { truncateAll } from "@lomi/db/testing";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { createHarness, fake, silent, testConfig, waitFor, type Harness } from "./__tests__/harness.js";
+import { createProvider } from "./llm/index.js";
 import { startWorker, type WorkerRuntime } from "./runtime.js";
 
 let h: Harness;
@@ -83,5 +84,30 @@ describe("worker runtime", () => {
     expect(await h.db.extraction.findUniqueOrThrow({ where: { id: doc.extractionId } })).toMatchObject({
       status: "queued", attempt: 1, attemptToken: null, lastError: expect.stringMatching(/worker shut down/),
     });
+  });
+});
+
+describe("worker start with a configured provider", () => {
+  const failWith = (extractionId: string, kind: "llm_not_configured" | "provider_error") =>
+    h.db.extraction.update({ where: { id: extractionId }, data: { status: "failed", attempt: 1, lastError: kind, lastErrorKind: kind } });
+
+  it("auto-retries what failed only because the LLM was not configured; other failures stay failed", async () => {
+    const notConfigured = await h.seed("invoice", "invoice-001.pdf");
+    const otherFailure = await h.seed("lease", "lease-excerpt-001.pdf");
+    await failWith(notConfigured.extractionId, "llm_not_configured");
+    await failWith(otherFailure.extractionId, "provider_error");
+
+    start();
+    await waitFor(async () => (await h.db.extraction.findUniqueOrThrow({ where: { id: notConfigured.extractionId } })).status === "extracted", "auto-retried extraction");
+    expect(await h.db.extraction.findUniqueOrThrow({ where: { id: notConfigured.extractionId } })).toMatchObject({ run: 2, attempt: 1 });
+    expect(await h.db.extraction.findUniqueOrThrow({ where: { id: otherFailure.extractionId } })).toMatchObject({ status: "failed", run: 1 });
+  });
+
+  it("does nothing while the provider is still not configured", async () => {
+    const doc = await h.seed("invoice", "invoice-001.pdf");
+    await failWith(doc.extractionId, "llm_not_configured");
+    start(createProvider(testConfig({ LLM_PROVIDER: "fireworks", FIREWORKS_API_KEY: "" })));
+    await new Promise((r) => setTimeout(r, 1_000));
+    expect(await h.db.extraction.findUniqueOrThrow({ where: { id: doc.extractionId } })).toMatchObject({ status: "failed", run: 1 });
   });
 });

@@ -1,6 +1,6 @@
 // Wires the BullMQ consumer, the reconciler and graceful shutdown together.
 import { EXTRACTION_QUEUE, extractionJobSchema } from "@lomi/core";
-import type { Db } from "@lomi/db";
+import { retryNotConfiguredExtractions, type Db } from "@lomi/db";
 import { createEnqueuer, type ExtractionEnqueuer } from "@lomi/queue";
 import { Worker } from "bullmq";
 import { Redis } from "ioredis";
@@ -52,8 +52,26 @@ export function startWorker(deps: { config: WorkerConfig; db: Db; provider: LlmP
       });
     return reconciling;
   };
-  // On boot, give the producer a moment to connect so the first pass can enqueue.
-  const boot = setTimeout(() => void reconcileNow(), 500);
+  // A provider that is configured now can run what failed only for lack of one.
+  // Other failures keep waiting for a manual Retry.
+  const autoRetryNotConfigured = async () => {
+    if (provider.notConfiguredReason) return;
+    try {
+      for (const r of await retryNotConfiguredExtractions(db)) {
+        log.info(
+          { extractionId: r.extractionId, documentId: r.documentId, versionNumber: r.versionNumber, run: r.run },
+          "LLM provider is configured now; auto-retrying an extraction that failed only because it was not configured",
+        );
+      }
+    } catch (err) {
+      log.error({ err }, "auto-retry of not-configured extractions failed");
+    }
+  };
+
+  // On boot: auto-retry, then (after the producer has had a moment to connect) the first reconcile pass enqueues.
+  const boot = setTimeout(() => {
+    void autoRetryNotConfigured().then(reconcileNow);
+  }, 500);
   const interval = setInterval(() => void reconcileNow(), config.RECONCILE_INTERVAL_MS);
 
   let stopping: Promise<void> | null = null;
