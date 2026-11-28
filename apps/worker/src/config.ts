@@ -14,6 +14,8 @@ const envSchema = z
     FALLBACK_MODEL: z.string().default(""),
     /** Hard limit per LLM call. */
     LLM_TIMEOUT_MS: ms(60_000),
+    /** Pause before the second primary call / the fallback call within one attempt. */
+    LLM_RETRY_DELAY_MS: ms(1_000),
 
     /** Fake provider only: per-call delay ("slow mode", to kill the worker mid-run) and behaviour. */
     FAKE_LLM_DELAY_MS: ms(0),

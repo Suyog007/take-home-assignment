@@ -31,6 +31,7 @@ export function testConfig(overrides: Partial<Record<keyof WorkerConfig, string>
     HEARTBEAT_MS: "200",
     RECONCILE_INTERVAL_MS: "200",
     BACKOFF_BASE_MS: "0",
+    LLM_RETRY_DELAY_MS: "0",
     SHUTDOWN_GRACE_MS: "5000",
     ...overrides,
   });

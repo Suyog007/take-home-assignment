@@ -28,7 +28,7 @@ import { claimAttempt, commitSuccess, heartbeat, loadVersionForParsing, recordFa
 
 export type ProcessConfig = Pick<
   WorkerConfig,
-  "LEASE_MS" | "HEARTBEAT_MS" | "LLM_TIMEOUT_MS" | "BACKOFF_BASE_MS" | "LLM_MODEL"
+  "LEASE_MS" | "HEARTBEAT_MS" | "LLM_TIMEOUT_MS" | "LLM_RETRY_DELAY_MS" | "BACKOFF_BASE_MS" | "LLM_MODEL" | "FALLBACK_MODEL"
 >;
 
 export interface ProcessDeps {
@@ -51,6 +51,17 @@ class ShutdownAbort extends Error {}
 class LostOwnership extends Error {}
 
 type Failure = { kind: ExtractionErrorKind; error: string; retryable: boolean };
+
+function abortableSleep(ms: number, signal: AbortSignal): Promise<void> {
+  return new Promise((resolve, reject) => {
+    if (signal.aborted) return reject(signal.reason as Error);
+    const timer = setTimeout(resolve, ms);
+    signal.addEventListener("abort", () => {
+      clearTimeout(timer);
+      reject(signal.reason as Error);
+    }, { once: true });
+  });
+}
 
 export function backoffMs(base: number, attempt: number): number {
   return base * 2 ** Math.max(0, attempt - 1);
@@ -150,18 +161,39 @@ async function runAttempt(
   if (provider.notConfiguredReason) {
     return { failure: { kind: "llm_not_configured", error: provider.notConfiguredReason, retryable: false } };
   }
-  const model = modelFor(config.LLM_MODEL, provider);
-  const started = performance.now();
-  const call = await provider.complete(prompt, { model, timeoutMs: config.LLM_TIMEOUT_MS, signal });
-  const latencyMs = Math.round(performance.now() - started);
+  // Per attempt: primary; on a timeout/429/5xx the primary once more; on a second
+  // such error the fallback model (if configured). Anything else — bad JSON, a
+  // cut-off answer, a 4xx — ends the attempt without falling back. Gaps are not
+  // errors at all. Every call gets its own llm_calls row and log line.
+  const primary = modelFor(config.LLM_MODEL, provider);
+  const fallback = provider.name === "fake" ? "" : config.FALLBACK_MODEL.trim();
+  const plan = [
+    { model: primary, isFallback: false },
+    { model: primary, isFallback: false },
+    ...(fallback ? [{ model: fallback, isFallback: true }] : []),
+  ];
+  const request = {
+    system: prompt.system,
+    user: prompt.user,
+    schemaName: prompt.schemaName,
+    responseSchema: prompt.responseSchema,
+    temperature: 0,
+    strict: true,
+    timeoutMs: config.LLM_TIMEOUT_MS,
+  };
 
-  const record = (rawResponse: string | null, error: Failure | null, tokens = { input: null as number | null, output: null as number | null }) =>
-    recordLlmCall(db, claim, {
+  type Step = (typeof plan)[number];
+  const record = (step: Step, latencyMs: number, rawResponse: string | null, error: Failure | null, tokens: { input: number | null; output: number | null }) => {
+    log[error ? "warn" : "info"](
+      { model: step.model, isFallback: step.isFallback, latencyMs, inputTokens: tokens.input, outputTokens: tokens.output, ...(error ? { errorKind: error.kind, error: error.error } : {}) },
+      error ? "llm call failed" : "llm call succeeded",
+    );
+    return recordLlmCall(db, claim, {
       provider: provider.name,
-      model,
-      isFallback: false,
+      model: step.model,
+      isFallback: step.isFallback,
       promptVersion: prompt.promptVersion,
-      request: { system: prompt.system, user: prompt.user, schemaName: prompt.schemaName, responseSchema: prompt.responseSchema, timeoutMs: config.LLM_TIMEOUT_MS },
+      request,
       rawResponse,
       inputTokens: tokens.input,
       outputTokens: tokens.output,
@@ -169,30 +201,47 @@ async function runAttempt(
       error: error?.error ?? null,
       errorKind: error?.kind ?? null,
     });
+  };
+  const noTokens = { input: null, output: null };
 
-  if (!call.ok) {
-    const failure: Failure = { kind: call.kind, error: call.error, retryable: call.retryable };
-    await record(call.rawResponse, failure);
-    return { failure };
+  let answer: { step: Step; latencyMs: number; content: string; rawResponse: string; tokens: { input: number | null; output: number | null } } | null = null;
+  let lastFailure: Failure | null = null;
+  for (const [i, step] of plan.entries()) {
+    if (i > 0) await abortableSleep(config.LLM_RETRY_DELAY_MS, signal);
+    const started = performance.now();
+    const call = await provider.complete(prompt, { model: step.model, timeoutMs: config.LLM_TIMEOUT_MS, signal });
+    const latencyMs = Math.round(performance.now() - started);
+    if (call.ok) {
+      answer = { step, latencyMs, content: call.content, rawResponse: call.rawResponse, tokens: { input: call.inputTokens, output: call.outputTokens } };
+      break;
+    }
+    lastFailure = { kind: call.kind, error: call.error, retryable: call.retryable };
+    await record(step, latencyMs, call.rawResponse, lastFailure, noTokens);
+    if (!call.fallbackEligible) return { failure: lastFailure };
+  }
+  if (!answer) {
+    const tried = plan.map((p) => `${p.model}${p.isFallback ? " (fallback)" : ""}`).join(", ");
+    return { failure: { kind: "provider_error", error: `${lastFailure?.error ?? "provider error"} (tried: ${tried})`, retryable: true } };
   }
   throwIfAborted();
+  const model = answer.step.model;
 
-  // 3. Validate the response shape. Invalid → this attempt fails (retried), never patched.
+  // 3. Validate the response shape. Invalid → this attempt fails (retried), never patched, never a fallback.
   let json: unknown;
   try {
-    json = JSON.parse(call.rawResponse);
+    json = JSON.parse(answer.content);
   } catch {
     const failure: Failure = { kind: "invalid_response", error: "the model's response is not valid JSON", retryable: true };
-    await record(call.rawResponse, failure, { input: call.inputTokens, output: call.outputTokens });
+    await record(answer.step, answer.latencyMs, answer.rawResponse, failure, answer.tokens);
     return { failure };
   }
   const output = parseLlmOutput(fields, json);
   if (!output.ok) {
     const failure: Failure = { kind: "invalid_response", error: `the model's response does not match the schema: ${output.reason}`, retryable: true };
-    await record(call.rawResponse, failure, { input: call.inputTokens, output: call.outputTokens });
+    await record(answer.step, answer.latencyMs, answer.rawResponse, failure, answer.tokens);
     return { failure };
   }
-  await record(call.rawResponse, null, { input: call.inputTokens, output: call.outputTokens });
+  await record(answer.step, answer.latencyMs, answer.rawResponse, null, answer.tokens);
 
   // 4. Verify evidence against this version's text, normalize, commit.
   const results = resolveFields(fields, output.output, prepareText(text));

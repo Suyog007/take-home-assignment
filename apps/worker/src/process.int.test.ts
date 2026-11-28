@@ -174,13 +174,18 @@ describe("re-extraction: carry-over in the commit transaction", () => {
 });
 
 describe("a failure is a state, not an exception", () => {
-  it("provider errors: retried with backoff, then failed with the error stored; every call recorded in order", async () => {
+  it("provider errors: retried with backoff, then failed with the error stored; every call recorded in order (primary twice per attempt)", async () => {
     const doc = await h.seed("invoice", "invoice-001.pdf");
     const deps = h.deps(fake("provider_error"), { BACKOFF_BASE_MS: "50" });
 
     expect(await processJob(deps, job(doc.extractionId, 1, 1), never)).toBe("will_retry");
     const afterFirst = await extraction(doc.extractionId);
-    expect(afterFirst).toMatchObject({ status: "queued", attempt: 1, lastErrorKind: "provider_error", lastError: "fake provider: 503 Service Unavailable" });
+    expect(afterFirst).toMatchObject({
+      status: "queued",
+      attempt: 1,
+      lastErrorKind: "provider_error",
+      lastError: "fake provider: 503 Service Unavailable (tried: fake-extractor-1, fake-extractor-1)",
+    });
     expect(afterFirst.nextAttemptAt.getTime()).toBeGreaterThan(Date.now() - 10);
     expect(await h.queue.getJob(`${doc.extractionId}-r1-a2`)).toBeDefined(); // delayed retry job
 
@@ -193,7 +198,10 @@ describe("a failure is a state, not an exception", () => {
     const calls = await h.db.llmCall.findMany({ where: { extractionId: doc.extractionId }, orderBy: [...LLM_CALL_HISTORY_ORDER] });
     expect(calls.map((c) => [c.run, c.attempt, c.errorKind])).toEqual([
       [1, 1, "provider_error"],
+      [1, 1, "provider_error"],
       [1, 2, "provider_error"],
+      [1, 2, "provider_error"],
+      [1, 3, "provider_error"],
       [1, 3, "provider_error"],
     ]);
   });
