@@ -6,6 +6,7 @@ import { api } from "../api.js";
 import { DocumentText } from "../components/DocumentText.js";
 import { ExtractionNotice } from "../components/ExtractionNotice.js";
 import { ReviewCooldownProvider } from "../components/ReviewCooldown.js";
+import { ReviewNoticesBanner, ReviewNoticesProvider } from "../components/ReviewNotices.js";
 import { ProgressBar } from "../components/ProgressBar.js";
 import { FakeBadge, StatusBadge } from "../components/StatusBadge.js";
 import { UploadDialog } from "../components/UploadDialog.js";
@@ -26,7 +27,9 @@ const COLLAPSED_BY_DEFAULT: Record<Section, boolean> = { needsReview: false, gap
 export function DocumentDetail() {
   return (
     <ReviewCooldownProvider>
-      <DocumentDetailPage />
+      <ReviewNoticesProvider>
+        <DocumentDetailPage />
+      </ReviewNoticesProvider>
     </ReviewCooldownProvider>
   );
 }
@@ -160,6 +163,7 @@ function DocumentDetailPage() {
       {v && (v.values.length > 0 || v.parsedText) ? (
         <div className="detail-grid">
           <div className="values">
+            <ReviewNoticesBanner />
             {v.values.length === 0 ? (
               <p className="muted">No values for this version yet — the PDF was parsed, but extraction hasn't produced values.</p>
             ) : null}

@@ -5,6 +5,7 @@ import type { ReactNode } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { doc, extraction, review, value } from "../__tests__/fixtures.js";
 import { ReviewCooldownProvider, SETTLE_MS } from "./ReviewCooldown.js";
+import { ReviewNoticesBanner, ReviewNoticesProvider } from "./ReviewNotices.js";
 import { ReviewerProvider } from "./ReviewerProvider.js";
 import { UploadDialog } from "./UploadDialog.js";
 import { ValueCard } from "./ValueCard.js";
@@ -124,25 +125,45 @@ describe("ValueCard", () => {
     expect(screen.queryByRole("button", { name: "Correct…" })).toBeNull();
   });
 
-  it("a 409 reloads the value and says who reviewed it", async () => {
+  it("a 409 reloads and says who reviewed it — and the notice survives the card moving to another section", async () => {
     const fetchMock = vi.fn((url: string, init?: RequestInit) => {
       if (init?.method === "POST") {
         return Promise.resolve(new Response(JSON.stringify({ error: { code: "stale_review", message: "stale", details: { latestReviewId: "r-ben" } } }), { status: 409 }));
       }
-      // GET /documents/doc-1/versions/2 — the reloaded version, now with Ben's review.
+      // GET /documents/doc-1/versions/2 — the reloaded version: Ben approved it, so it's no longer pending.
       expect(url).toBe("/api/documents/doc-1/versions/2");
-      return Promise.resolve(new Response(JSON.stringify({ values: [value("total_amount", { latestReview: review({ id: "r-ben", reviewer: "ben" }) })] }), { status: 200 }));
+      return Promise.resolve(
+        new Response(JSON.stringify({ values: [value("total_amount", { bucket: "approved", latestReview: review({ id: "r-ben", reviewer: "ben" }) })] }), { status: 200 }),
+      );
     });
     vi.stubGlobal("fetch", fetchMock);
 
-    wrap(card(value("total_amount")));
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } });
+    const page = (withCard: boolean) => (
+      <QueryClientProvider client={client}>
+        <ReviewerProvider>
+          <ReviewNoticesProvider>
+            <ReviewNoticesBanner />
+            {withCard ? card(value("total_amount")) : null}
+          </ReviewNoticesProvider>
+        </ReviewerProvider>
+      </QueryClientProvider>
+    );
+    const { rerender } = render(page(true));
     await userEvent.click(screen.getByRole("button", { name: "Approve" }));
 
-    expect(await screen.findByRole("alert")).toHaveTextContent("Someone else reviewed this just now (approved by ben). Check it and review again if needed.");
+    const text = "Someone else reviewed total amount just now (approved by ben). Check it and review again if needed.";
+    expect(await screen.findByRole("alert")).toHaveTextContent(text);
     const post = fetchMock.mock.calls.find(([, init]) => init?.method === "POST");
     const sent = post?.[1]?.body;
     expect(typeof sent).toBe("string");
     expect(JSON.parse(sent as string)).toMatchObject({ decision: "approved", reviewer: "ana", basedOnReviewId: null });
+
+    // The value moved to a collapsed section: its card is gone, the notice stays.
+    rerender(page(false));
+    expect(screen.getByRole("alert")).toHaveTextContent(text);
+    await userEvent.click(screen.getByRole("button", { name: "Dismiss" }));
+    expect(screen.queryByRole("alert")).toBeNull();
   });
 
   it("asks for the reviewer name once, then remembers it", async () => {

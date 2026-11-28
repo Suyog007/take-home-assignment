@@ -148,3 +148,5 @@ a { color: var(--primary); text-decoration: none; }
   .text-panel { position: static; max-height: none; }
   .doc-row { grid-template-columns: 1fr; }
 }
+.review-notices { display: grid; gap: 0.4rem; }
+.review-notices .notice { margin: 0; }

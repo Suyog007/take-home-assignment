@@ -7,6 +7,7 @@ import { api, ApiRequestError } from "../api.js";
 import { correctionWarning, fieldLabel, formatValue, rawIfDifferent } from "../format.js";
 import { isChanged } from "../logic.js";
 import { useReviewCooldown } from "./ReviewCooldown.js";
+import { useReviewNotices } from "./ReviewNotices.js";
 import { useReviewerApi } from "./ReviewerProvider.js";
 
 interface Props {
@@ -34,6 +35,7 @@ export function ValueCard({ value: v, documentId, versionNumber, readOnly, selec
   const queryClient = useQueryClient();
   const reviewer = useReviewerApi();
   const cooldown = useReviewCooldown();
+  const notices = useReviewNotices();
   const [mode, setMode] = useState<"idle" | "correct" | "confirmReplace">("idle");
   const [showNote, setShowNote] = useState(false);
   const [note, setNote] = useState("");
@@ -60,6 +62,7 @@ export function ValueCard({ value: v, documentId, versionNumber, readOnly, selec
       setShowNote(false);
       setNote("");
       setMessage(null);
+      notices.dismiss(v.id);
       await queryClient.invalidateQueries({ queryKey: ["documents"] });
       await queryClient.invalidateQueries({ queryKey: ["document", documentId] });
       await queryClient.invalidateQueries({ queryKey: versionKey });
@@ -74,16 +77,17 @@ export function ValueCard({ value: v, documentId, versionNumber, readOnly, selec
         const fresh = await queryClient.fetchQuery({ queryKey: versionKey, queryFn: () => api.getVersion(documentId, versionNumber), staleTime: 0 });
         const latest = fresh.values.find((x) => x.id === v.id)?.latestReview;
         setMode("idle");
-        setMessage({
-          tone: "warn",
-          text: `Someone else reviewed this just now${latest ? ` (${describeReview(latest, v.fieldType, v.isGap)})` : ""}. Check it and review again if needed.`,
+        // Page-level: the reload usually moves this value to another section (new card).
+        notices.show({
+          valueId: v.id,
+          text: `Someone else reviewed ${fieldLabel(v.fieldName)} just now${latest ? ` (${describeReview(latest, v.fieldType, v.isGap)})` : ""}. Check it and review again if needed.`,
         });
         await queryClient.invalidateQueries({ queryKey: ["document", documentId] });
         return;
       }
       if (err instanceof ApiRequestError && err.code === "version_not_reviewable") {
         const details = err.details as { reviewableVersionNumber?: number | null } | undefined;
-        setMessage({ tone: "warn", text: "A newer version was extracted, so this one is now read-only." });
+        notices.show({ valueId: v.id, text: `A newer version was extracted, so this version is now read-only — your review of ${fieldLabel(v.fieldName)} wasn't saved. Review it on the newer version.` });
         await queryClient.invalidateQueries({ queryKey: ["document", documentId] });
         onVersionNotReviewable(details?.reviewableVersionNumber ?? null);
         return;
