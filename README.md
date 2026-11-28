@@ -32,17 +32,22 @@ Open **http://localhost:8080**. Compose starts Postgres and Redis, runs migratio
 ### Try the failure cases
 
 ```sh
-# Slow fake LLM, so you can interrupt it mid-extraction.
-FAKE="LLM_PROVIDER=fake FAKE_LLM_DELAY_MS=15000 LLM_TIMEOUT_MS=20000 LEASE_MS=30000"
-env $FAKE docker compose up -d worker
+# Slow fake LLM, so you can interrupt it mid-extraction
+LLM_PROVIDER=fake FAKE_LLM_DELAY_MS=15000 LLM_TIMEOUT_MS=20000 LEASE_MS=30000 docker compose up -d worker
 # upload a document in the UI, then within ~10 s, one of:
-docker compose kill worker && env $FAKE docker compose up -d worker   # lease expires → attempt 2, still on the fake LLM
-docker compose restart                                               # graceful: the running attempt finishes or is released
-docker compose exec redis redis-cli FLUSHALL && docker compose restart   # nothing lost; reconciler re-enqueues
-docker compose up -d worker                                          # back to the real model from .env
+
+# kill: the lease expires → attempt 2 (same fake settings, so it stays on the fake LLM)
+docker compose kill worker && LLM_PROVIDER=fake FAKE_LLM_DELAY_MS=15000 LLM_TIMEOUT_MS=20000 LEASE_MS=30000 docker compose up -d worker
+# restart: graceful — the running attempt finishes or is released
+docker compose restart
+# flush: nothing is lost; the reconciler re-enqueues
+docker compose exec redis redis-cli FLUSHALL && docker compose restart
+
+# back to the real model from .env
+docker compose up -d worker
 ```
 
-Any `docker compose up` that recreates the worker without those variables brings it back on the real model, so keep `env $FAKE` on those lines. (`restart` keeps a container's existing environment.)
+A `docker compose up` that recreates the worker without those variables brings it back on the real model, so they're repeated on the kill line. `restart` keeps the container's existing environment.
 
 `FAKE_LLM_MODE=provider_error | invalid_json | hallucinate` exercises retries, invalid responses and the evidence check. `hallucinate` only invents `median_household_income`, so it only does something on a **market report** (upload `fixtures/documents/market-report-excerpt-001.pdf` as type *market report*): the invented quote is rejected and the field stays a gap, with the claimed quote in the reason.
 
