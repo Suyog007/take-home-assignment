@@ -32,13 +32,17 @@ Open **http://localhost:8080**. Compose starts Postgres and Redis, runs migratio
 ### Try the failure cases
 
 ```sh
-# Slow fake LLM, so you can interrupt it mid-extraction
-LLM_PROVIDER=fake FAKE_LLM_DELAY_MS=15000 LLM_TIMEOUT_MS=20000 LEASE_MS=30000 docker compose up -d worker
-# upload a document in the UI, then within ~10 s:
-docker compose kill worker && docker compose up -d worker      # lease expires → recovers as attempt 2
+# Slow fake LLM, so you can interrupt it mid-extraction. Keep these in the shell:
+# every `docker compose up` below needs them, or the worker comes back on the real model.
+export LLM_PROVIDER=fake FAKE_LLM_DELAY_MS=15000 LLM_TIMEOUT_MS=20000 LEASE_MS=30000
+docker compose up -d worker
+# upload a document in the UI, then within ~10 s, one of:
+docker compose kill worker && docker compose up -d worker      # lease expires → recovers as attempt 2 (still fake)
 docker compose restart                                         # graceful: the running attempt finishes or is released
 docker compose exec redis redis-cli FLUSHALL && docker compose restart   # nothing lost; reconciler re-enqueues
-docker compose up -d worker                                    # back to the real model from .env
+
+# back to the real model from .env
+unset LLM_PROVIDER FAKE_LLM_DELAY_MS LLM_TIMEOUT_MS LEASE_MS && docker compose up -d worker
 ```
 
 `FAKE_LLM_MODE=provider_error | invalid_json | hallucinate` exercises retries, invalid responses and the evidence check. `hallucinate` only invents `median_household_income`, so it only does something on a **market report** (upload `fixtures/documents/market-report-excerpt-001.pdf` as type *market report*): the invented quote is rejected and the field stays a gap, with the claimed quote in the reason.
