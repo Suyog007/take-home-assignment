@@ -245,6 +245,18 @@ upload ─► Postgres: extraction queued ─► (enqueue, fail-fast) ─► Red
 - **`packages/queue`** (added): the fail-fast BullMQ producer, shared by api (uploads, retry) and worker (backoff, reconciler). The worker can't import from `apps/api`, and duplicating the fail-fast logic would let the two drift.
 - **Prompt builder** lives in core (pure, versioned `extract-v1`), pulled forward from M5 so the fake and real providers share one prompt.
 
+## 23. Review API (M6)
+
+`POST /values/:id/review` — body `{decision: "approved" | "corrected", reviewer, note?, correctedValue?, correctedCurrency?, basedOnReviewId}` → **201** `{review, value, progress}`.
+
+- **Annotation model:** a review never changes the extracted value; `effectiveValue` = correction if the latest review is a correction, else the extraction. Reviews are append-only; the latest wins.
+- **Approving a gap** = "confirmed, not in the document" (bucket `approved`, effective value null). **Correcting a gap** fills in a value.
+- **Corrections are normalized** with the same rules as extracted values (`"$5,300"` → `5300.00 USD`, `"September 15, 2025"` → `2025-09-15`); an unparseable correction → 400 `invalid_correction` with the reason. Money without a symbol keeps the extracted value's currency; a conflicting explicit currency → 400.
+- **`basedOnReviewId` is required** (null when the reviewer saw no review). If it isn't the value's current latest review → **409 `stale_review`** with `latestReviewId`, so the UI can reload and show what changed. Backstop: unique `(value_id, based_on_review_id) NULLS NOT DISTINCT`.
+- **Document row lock** (`SELECT … FOR UPDATE`), the same lock as the worker's commit/carry-over, uploads and retries. Inside it: the value's version must be the latest *extracted* version, else **409 `version_not_reviewable`** (`versionNumber`, `reviewableVersionNumber`); older versions are read-only. While v2 is still extracting, v1 stays reviewable, and the review is carried over when v2 commits.
+- **Validation:** reviewer required (trimmed, ≤100), note ≤2,000, corrected value required for `corrected` and forbidden for `approved`, unknown fields rejected → 400. Unknown value → 404.
+- **Progress** after every review is returned; each value is in exactly one bucket (pending / approved / corrected / carried_over), so the buckets always add up to the total. A human review on a carried-over value moves it to `approved`/`corrected`.
+
 ## 22. Carried into later milestones
 
 - **README (M8)** — the repo's `README.md` is still the assignment brief until M8 replaces it; these lines must be in it:
