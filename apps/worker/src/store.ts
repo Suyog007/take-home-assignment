@@ -29,7 +29,7 @@ export interface Claim {
  * for a stale or duplicate job (wrong run/attempt, superseded, already running
  * or done, or not due yet) — the caller just drops it.
  */
-export async function claimAttempt(db: Db, job: ExtractionJob, leaseMs: number): Promise<Claim | null> {
+export async function claimAttempt(db: Db, job: ExtractionJob, leaseMs: number, provider: string): Promise<Claim | null> {
   const token = randomUUID();
   const now = new Date();
   const { count } = await db.extraction.updateMany({
@@ -41,6 +41,8 @@ export async function claimAttempt(db: Db, job: ExtractionJob, leaseMs: number):
       leaseExpiresAt: new Date(now.getTime() + leaseMs),
       startedAt: now,
       finishedAt: null,
+      // Recorded on claim, so a failed attempt is labelled too (e.g. FAKE in the UI), not only a success.
+      provider,
     },
   });
   if (count !== 1) return null;

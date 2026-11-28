@@ -69,7 +69,7 @@ export function backoffMs(base: number, attempt: number): number {
 
 export async function processJob(deps: ProcessDeps, job: ExtractionJob, shutdown: AbortSignal): Promise<ProcessOutcome> {
   const { db, config } = deps;
-  const claim = await claimAttempt(db, job, config.LEASE_MS);
+  const claim = await claimAttempt(db, job, config.LEASE_MS, deps.provider.name);
   if (!claim) {
     deps.log.debug({ extractionId: job.extractionId, run: job.run, attempt: job.attempt }, "job is stale or not due; dropped");
     return "skipped";

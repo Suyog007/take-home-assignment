@@ -214,6 +214,14 @@ describe("a failure is a state, not an exception", () => {
     expect(call).toMatchObject({ errorKind: "invalid_response", rawResponse: expect.stringContaining("Sure! Here are the fields") });
   });
 
+  it("a failed attempt records the provider too, so a fake-provider failure is labelled FAKE", async () => {
+    const doc = await h.seed("invoice", "invoice-001.pdf");
+    const deps = h.deps(fake("invalid_json"));
+    await h.db.extraction.update({ where: { id: doc.extractionId }, data: { maxAttempts: 1 } });
+    expect(await processJob(deps, job(doc.extractionId), never)).toBe("failed");
+    expect(await extraction(doc.extractionId)).toMatchObject({ status: "failed", provider: "fake", lastErrorKind: "invalid_response" });
+  });
+
   it("a corrupt PDF fails at once (parse_error, deterministic — no pointless retries, no LLM call)", async () => {
     const doc = await h.seed("invoice", Buffer.from("%PDF-1.7\nnot really a pdf"));
     expect(await processJob(h.deps(), job(doc.extractionId), never)).toBe("failed");
