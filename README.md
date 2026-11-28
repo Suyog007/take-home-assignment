@@ -18,7 +18,7 @@ Open **http://localhost:8080**. Compose starts Postgres and Redis, runs migratio
 - **No API key?** The stack still starts. Each document shows `failed` with *"LLM not configured: set FIREWORKS_API_KEY in .env and restart the worker…"*. Add the key, run `docker compose up -d worker`, and the documents that failed for that reason are retried automatically.
 - **Only `FIREWORKS_API_KEY` is required.** `LLM_PROVIDER` defaults to `fireworks` and `LLM_MODEL` to `deepseek-v4p1-flash`; `FALLBACK_MODEL` is optional (no fallback when empty). `LLM_PROVIDER=fake` runs a deterministic stand-in (its output is labelled **FAKE** in the UI). It's never used automatically.
 - **After pulling changes**, use `--build`: an old image won't run new migrations.
-- **If the worker is killed**, a document can show `extracting` for up to ~90 s (the lease) before it recovers by itself; the UI then says *"worker heartbeat lost, recovering…"*.
+- **If the worker is killed**, a document can show `extracting` for about 1.5–2 minutes (the 90 s lease, plus up to 15 s until the next recovery pass) before it recovers by itself; once the lease has expired the UI says *"worker heartbeat lost, recovering…"*.
 - Host ports: UI 8080, API 3000, Postgres 55432, Redis 56379 (uncommon on purpose, so a local Postgres/Redis doesn't get in the way).
 
 ### What to click first
