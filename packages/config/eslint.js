@@ -22,10 +22,16 @@ const base = tseslint.config(
   },
 );
 
-export const node = tseslint.config(...base, {
+// Vitest's asymmetric matchers (expect.stringMatching, expect.any, ...) are typed `any`.
+const tests = {
+  files: ["**/*.test.ts", "**/*.test.tsx"],
+  rules: { "@typescript-eslint/no-unsafe-assignment": "off" },
+};
+
+export const node = tseslint.config(...base, tests, {
   languageOptions: { globals: globals.node },
 });
 
-export const web = tseslint.config(...base, reactHooks.configs.flat.recommended, {
+export const web = tseslint.config(...base, tests, reactHooks.configs.flat.recommended, {
   languageOptions: { globals: globals.browser },
 });

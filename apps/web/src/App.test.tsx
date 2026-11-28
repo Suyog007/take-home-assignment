@@ -4,6 +4,6 @@ import { App } from "./App.js";
 
 describe("scaffold", () => {
   it("renders", () => {
-    expect(renderToString(<App />)).toContain("@lomi/core");
+    expect(renderToString(<App />)).toContain("invoice");
   });
 });
