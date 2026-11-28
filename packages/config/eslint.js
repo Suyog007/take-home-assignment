@@ -5,7 +5,7 @@ import reactHooks from "eslint-plugin-react-hooks";
 import globals from "globals";
 
 const base = tseslint.config(
-  { ignores: ["dist/**", "coverage/**", "**/*.config.*"] },
+  { ignores: ["dist/**", "coverage/**", "**/*.config.*", "**/generated/**"] },
   js.configs.recommended,
   ...tseslint.configs.recommendedTypeChecked,
   {

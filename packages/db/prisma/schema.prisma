@@ -1,0 +1,232 @@
+// System of record. Redis never holds anything that isn't reconstructible from these tables.
+// Invariants Prisma can't express (CHECKs, NULLS NOT DISTINCT) live in the migration SQL.
+
+generator client {
+  provider            = "prisma-client"
+  output              = "../src/generated/prisma"
+  runtime             = "nodejs"
+  moduleFormat        = "esm"
+  importFileExtension = "js"
+}
+
+datasource db {
+  provider = "postgresql"
+}
+
+enum DocumentType {
+  invoice
+  lease
+  market_report
+}
+
+enum FieldType {
+  string
+  date
+  money
+  number
+  percent
+}
+
+enum ExtractionStatus {
+  queued
+  extracting
+  extracted
+  failed
+  superseded
+}
+
+enum ExtractionErrorKind {
+  llm_not_configured
+  provider_error
+  invalid_response
+  parse_error
+  no_text
+  internal
+}
+
+enum ReviewDecision {
+  approved
+  corrected
+}
+
+enum ReviewOrigin {
+  human
+  carried_over
+}
+
+/// Why a value ended up carried over or pending, recorded at commit time.
+enum CarryOverResult {
+  no_previous
+  carried_over
+  evidence_changed
+  value_changed
+  previous_unreviewed
+  gap
+}
+
+/// Manifest ids (e.g. "doc-invoice-001") for seeded documents, UUIDs for uploads.
+model Document {
+  id        String       @id
+  type      DocumentType
+  title     String
+  createdAt DateTime     @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt DateTime     @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  versions DocumentVersion[]
+
+  @@map("documents")
+}
+
+/// Immutable once created, except for the parse result the worker fills in.
+/// Current version = highest versionNumber (allocated under the document row lock).
+model DocumentVersion {
+  id            String   @id @default(uuid()) @db.Uuid
+  documentId    String   @map("document_id")
+  versionNumber Int      @map("version_number")
+  fileName      String   @map("file_name")
+  fileBytes     Bytes    @map("file_bytes")
+  fileSha256    String   @map("file_sha256")
+  fileSize      Int      @map("file_size")
+  createdAt     DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  // Stored per version so evidence validation and the review UI for version N
+  // always use version N's text, whatever happens to the parser later.
+  parsedText    String?   @map("parsed_text")
+  parserName    String?   @map("parser_name")
+  parserVersion String?   @map("parser_version")
+  parsedAt      DateTime? @map("parsed_at") @db.Timestamptz(3)
+
+  document   Document         @relation(fields: [documentId], references: [id])
+  extraction Extraction?
+  values     ExtractedValue[]
+
+  @@unique([documentId, versionNumber])
+  @@index([fileSha256])
+  @@map("document_versions")
+}
+
+/// Exactly one extraction per version (unique versionId): retries are attempts on
+/// the same row, and re-extracting an extracted version is refused, not re-run.
+model Extraction {
+  id        String           @id @default(uuid()) @db.Uuid
+  versionId String           @unique @map("version_id") @db.Uuid
+  status    ExtractionStatus @default(queued)
+
+  // Retry state is owned here, not by BullMQ, so it survives FLUSHALL.
+  attempt       Int       @default(0)
+  maxAttempts   Int       @default(3) @map("max_attempts")
+  nextAttemptAt DateTime  @default(now()) @map("next_attempt_at") @db.Timestamptz(3)
+  // Set when a worker claims an attempt; the commit only succeeds if it still matches.
+  attemptToken   String?   @map("attempt_token") @db.Uuid
+  leaseExpiresAt DateTime? @map("lease_expires_at") @db.Timestamptz(3)
+
+  lastError     String?              @map("last_error")
+  lastErrorKind ExtractionErrorKind? @map("last_error_kind")
+
+  // Producing provider/model/prompt of the successful attempt.
+  provider      String? // "fireworks" | "fake"
+  model         String?
+  promptVersion String? @map("prompt_version")
+
+  startedAt  DateTime? @map("started_at") @db.Timestamptz(3)
+  finishedAt DateTime? @map("finished_at") @db.Timestamptz(3)
+  createdAt  DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt  DateTime  @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  version  DocumentVersion  @relation(fields: [versionId], references: [id])
+  llmCalls LlmCall[]
+  values   ExtractedValue[]
+
+  @@index([status, nextAttemptAt])
+  @@index([status, leaseExpiresAt])
+  @@map("extractions")
+}
+
+/// One row per LLM call, including failed and fallback calls. Never overwritten.
+model LlmCall {
+  id            String               @id @default(uuid()) @db.Uuid
+  extractionId  String               @map("extraction_id") @db.Uuid
+  attempt       Int
+  provider      String
+  model         String
+  isFallback    Boolean              @default(false) @map("is_fallback")
+  promptVersion String               @map("prompt_version")
+  request       Json // full messages + response schema as sent
+  rawResponse   String?              @map("raw_response")
+  inputTokens   Int?                 @map("input_tokens")
+  outputTokens  Int?                 @map("output_tokens")
+  latencyMs     Int?                 @map("latency_ms")
+  error         String?
+  errorKind     ExtractionErrorKind? @map("error_kind")
+  createdAt     DateTime             @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  extraction Extraction @relation(fields: [extractionId], references: [id])
+
+  @@index([extractionId, attempt])
+  @@map("llm_calls")
+}
+
+/// Immutable. Either a verified value (rawValue + evidence) or a gap (gapReason) —
+/// enforced by a CHECK constraint. Evidence of a gap is never kept.
+model ExtractedValue {
+  id           String    @id @default(uuid()) @db.Uuid
+  versionId    String    @map("version_id") @db.Uuid
+  extractionId String    @map("extraction_id") @db.Uuid
+  fieldName    String    @map("field_name")
+  fieldType    FieldType @map("field_type")
+
+  rawValue        String? @map("raw_value") // as written in the document
+  normalizedValue String? @map("normalized_value") // ISO date, decimal string, ...
+  currency        String? // money only
+  evidence        String? // verified verbatim quote
+  evidenceStart   Int?    @map("evidence_start") // offsets into the version's parsedText
+  evidenceEnd     Int?    @map("evidence_end")
+  gapReason       String? @map("gap_reason")
+
+  // Same field in the carry-over base version (shown beside a changed value).
+  previousValueId String?          @map("previous_value_id") @db.Uuid
+  carryOverResult CarryOverResult? @map("carry_over_result")
+
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  version       DocumentVersion  @relation(fields: [versionId], references: [id])
+  extraction    Extraction       @relation(fields: [extractionId], references: [id])
+  previousValue ExtractedValue?  @relation("PreviousValue", fields: [previousValueId], references: [id])
+  nextValues    ExtractedValue[] @relation("PreviousValue")
+  reviews       Review[]
+
+  @@unique([versionId, fieldName])
+  @@map("extracted_values")
+}
+
+/// Append-only. The latest review of a value wins.
+model Review {
+  id       String         @id @default(uuid()) @db.Uuid
+  valueId  String         @map("value_id") @db.Uuid
+  decision ReviewDecision
+  origin   ReviewOrigin   @default(human)
+
+  correctedValue    String? @map("corrected_value") // normalized, like ExtractedValue.normalizedValue
+  correctedCurrency String? @map("corrected_currency")
+  note              String?
+  reviewer          String
+
+  // Optimistic concurrency: the latest review id the reviewer saw (null = none).
+  // Unique per value (NULLS NOT DISTINCT), so two reviews built on the same
+  // base can't both land.
+  basedOnReviewId     String? @map("based_on_review_id") @db.Uuid
+  carriedFromReviewId String? @map("carried_from_review_id") @db.Uuid
+
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  value          ExtractedValue @relation(fields: [valueId], references: [id])
+  basedOnReview  Review?        @relation("BasedOn", fields: [basedOnReviewId], references: [id])
+  basedOnBy      Review[]       @relation("BasedOn")
+  carriedFrom    Review?        @relation("CarriedFrom", fields: [carriedFromReviewId], references: [id])
+  carriedInto    Review[]       @relation("CarriedFrom")
+
+  // Declared so Prisma doesn't see drift; the migration creates it NULLS NOT DISTINCT.
+  @@unique([valueId, basedOnReviewId], map: "reviews_value_id_based_on_review_id_key")
+  @@index([valueId, createdAt])
+  @@map("reviews")
+}
