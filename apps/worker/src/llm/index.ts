@@ -1,5 +1,6 @@
 import type { WorkerConfig } from "../config.js";
 import { createFakeProvider } from "./fake.js";
+import { createFireworksProvider } from "./fireworks.js";
 import type { LlmProvider } from "./types.js";
 
 export type { LlmCallResult, LlmErrorKind, LlmProvider } from "./types.js";
@@ -12,15 +13,15 @@ function notConfiguredProvider(name: string, reason: string): LlmProvider {
   return {
     name,
     notConfiguredReason: reason,
-    complete: () => Promise.resolve({ ok: false, kind: "llm_not_configured", error: reason, rawResponse: null, retryable: false }),
+    complete: () =>
+      Promise.resolve({ ok: false, kind: "llm_not_configured", error: reason, rawResponse: null, retryable: false, fallbackEligible: false }),
   };
 }
 
 export function createProvider(config: WorkerConfig): LlmProvider {
   if (config.LLM_PROVIDER === "fake") return createFakeProvider({ delayMs: config.FAKE_LLM_DELAY_MS, mode: config.FAKE_LLM_MODE });
   if (!config.FIREWORKS_API_KEY.trim()) return notConfiguredProvider("fireworks", LLM_NOT_CONFIGURED_MESSAGE);
-  // Fireworks provider (OpenAI SDK, structured output, fallback model) lands in M5.
-  return notConfiguredProvider("fireworks", "Fireworks provider not implemented yet (M5)");
+  return createFireworksProvider({ apiKey: config.FIREWORKS_API_KEY });
 }
 
 export function modelFor(llmModel: string, provider: LlmProvider): string {

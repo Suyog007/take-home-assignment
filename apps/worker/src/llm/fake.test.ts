@@ -48,7 +48,7 @@ describe("fake provider on the fixtures", () => {
       retryable: true,
     });
     const invalid = await createFakeProvider({ delayMs: 0, mode: "invalid_json" }).complete(prompt, { model: "m", timeoutMs: 1000, signal });
-    expect(invalid.ok && (() => JSON.parse(invalid.rawResponse) as unknown)).toThrow();
+    expect(invalid.ok && (() => JSON.parse(invalid.content) as unknown)).toThrow();
     // Slow mode longer than the timeout → a provider timeout.
     await expect(createFakeProvider({ delayMs: 500, mode: "normal" }).complete(prompt, { model: "m", timeoutMs: 50, signal })).resolves.toMatchObject({
       ok: false,

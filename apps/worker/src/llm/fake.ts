@@ -84,15 +84,17 @@ export function createFakeProvider(opts: { delayMs: number; mode: FakeMode }): L
         if (opts.delayMs > 0) await sleep(opts.delayMs, combined);
       } catch {
         if (signal.aborted) throw signal.reason;
-        return { ok: false, kind: "provider_error", error: `timed out after ${timeoutMs}ms`, rawResponse: null, retryable: true };
+        return { ok: false, kind: "provider_error", error: `timed out after ${timeoutMs}ms`, rawResponse: null, retryable: true, fallbackEligible: true };
       }
       if (opts.mode === "provider_error") {
-        return { ok: false, kind: "provider_error", error: "fake provider: 503 Service Unavailable", rawResponse: null, retryable: true };
+        return { ok: false, kind: "provider_error", error: "fake provider: 503 Service Unavailable", rawResponse: null, retryable: true, fallbackEligible: true };
       }
       if (opts.mode === "invalid_json") {
-        return { ok: true, rawResponse: "Sure! Here are the fields: invoice_number = INV-2025-0847", inputTokens: null, outputTokens: null };
+        const content = "Sure! Here are the fields: invoice_number = INV-2025-0847";
+        return { ok: true, content, rawResponse: content, inputTokens: null, outputTokens: null };
       }
-      return { ok: true, rawResponse: JSON.stringify(fakeExtract(prompt, opts.mode)), inputTokens: null, outputTokens: null };
+      const content = JSON.stringify(fakeExtract(prompt, opts.mode));
+      return { ok: true, content, rawResponse: content, inputTokens: null, outputTokens: null };
     },
   };
 }

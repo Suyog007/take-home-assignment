@@ -8,8 +8,9 @@
     "build": "tsc -p tsconfig.build.json",
     "typecheck": "tsc -p tsconfig.json --noEmit",
     "lint": "eslint .",
-    "test": "vitest run --exclude 'src/**/*.int.test.ts'",
-    "test:integration": "vitest run --config vitest.integration.config.ts"
+    "test": "vitest run --exclude 'src/**/*.int.test.ts' --exclude 'src/**/*.live.test.ts'",
+    "test:integration": "vitest run --config vitest.integration.config.ts",
+    "test:live": "vitest run src/llm/fireworks.live.test.ts"
   },
   "dependencies": {
     "@lomi/core": "workspace:*",
@@ -17,6 +18,7 @@
     "@lomi/queue": "workspace:*",
     "bullmq": "6.7.10",
     "ioredis": "6.1.0",
+    "openai": "7.64.0",
     "pino": "10.4.0",
     "unpdf": "2.2.2",
     "zod": "4.6.7"
