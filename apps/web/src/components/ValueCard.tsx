@@ -120,7 +120,6 @@ export function ValueCard({ value: v, documentId, versionNumber, readOnly, selec
       {correction ? (
         <div className="value value-corrected" onClick={onSelect}>
           {formatValue(v.fieldType, correction.correctedValue, correction.correctedCurrency)}
-          <span className="value-note">corrected by {correction.reviewer}</span>
         </div>
       ) : null}
 
