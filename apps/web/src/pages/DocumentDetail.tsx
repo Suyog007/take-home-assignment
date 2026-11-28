@@ -92,6 +92,9 @@ function DocumentDetailPage() {
   const current = d.currentVersion;
   const viewingCurrent = versionNumber === current.versionNumber;
   const readOnly = !v?.reviewable;
+  // e.g. /documents/x?v=99 — say so instead of showing an empty page.
+  const versionMissing =
+    versionNumber !== null && versions.data !== undefined && !versions.data.some((ver) => ver.versionNumber === versionNumber);
   const selectVersion = (n: number | null) => {
     setSelected(null);
     setSearch(n === null ? {} : { v: String(n) });
@@ -115,6 +118,11 @@ function DocumentDetailPage() {
         <label>
           Version{" "}
           <select value={versionNumber ?? ""} onChange={(e) => selectVersion(Number(e.target.value))} aria-label="Version">
+            {versionMissing ? (
+              <option value={versionNumber ?? ""} disabled>
+                v{versionNumber} — not found
+              </option>
+            ) : null}
             {(versions.data ?? []).slice().reverse().map((ver) => (
               <option key={ver.versionNumber} value={ver.versionNumber}>
                 v{ver.versionNumber}
@@ -134,6 +142,18 @@ function DocumentDetailPage() {
         ) : null}
         {v?.reviewable ? <ProgressBar progress={d.progress} /> : null}
       </div>
+
+      {versionMissing || version.error ? (
+        <div className="notice notice-error" role="alert">
+          <div>
+            <strong>Version {versionNumber} {versionMissing ? "doesn't exist" : "couldn't be loaded"}.</strong>{" "}
+            {version.error && !versionMissing ? `${version.error.message}. ` : ""}
+            <button className="link" onClick={() => selectVersion(null)}>
+              Go to the version under review
+            </button>
+          </div>
+        </div>
+      ) : null}
 
       {/* The current version is still being worked on while an older one is under review. */}
       {!viewingCurrent && isActive(current.extraction.status) ? (
