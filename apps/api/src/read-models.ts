@@ -41,6 +41,7 @@ const extractionSelect = {
   attempt: true,
   maxAttempts: true,
   nextAttemptAt: true,
+  leaseExpiresAt: true,
   lastError: true,
   lastErrorKind: true,
   provider: true,
@@ -102,6 +103,8 @@ function toExtraction(e: ExtractionRow): ExtractionDto {
   return {
     ...e,
     nextAttemptAt: e.nextAttemptAt.toISOString(),
+    leaseExpiresAt: iso(e.leaseExpiresAt),
+    heartbeatLost: e.status === "extracting" && e.leaseExpiresAt !== null && e.leaseExpiresAt.getTime() < Date.now(),
     startedAt: iso(e.startedAt),
     finishedAt: iso(e.finishedAt),
     isFake: e.provider === "fake",

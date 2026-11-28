@@ -20,7 +20,7 @@ describe("countProgress", () => {
       { isGap: false, bucket: "carried_over" },
       { isGap: true, bucket: "pending" },
     ]);
-    expect(counts).toEqual({ total: 5, pending: 2, approved: 1, corrected: 1, carriedOver: 1, gaps: 2 });
+    expect(counts).toEqual({ total: 5, pending: 2, approved: 1, corrected: 1, carriedOver: 1, gaps: 2, pendingGaps: 1 });
     expect(counts.pending + counts.approved + counts.corrected + counts.carriedOver).toBe(counts.total);
   });
 });

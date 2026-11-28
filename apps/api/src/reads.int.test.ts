@@ -44,7 +44,7 @@ describe("GET /documents", () => {
     const invoice = docs.find((d) => d.type === "invoice");
     const lease = docs.find((d) => d.type === "lease");
     expect(invoice).toMatchObject({ status: "extracted", currentVersion: { versionNumber: 1 }, reviewableVersionNumber: 1 });
-    expect(invoice?.progress).toEqual({ versionNumber: 1, total: 5, pending: 2, approved: 2, corrected: 1, carriedOver: 0, gaps: 1 });
+    expect(invoice?.progress).toEqual({ versionNumber: 1, total: 5, pending: 2, approved: 2, corrected: 1, carriedOver: 0, gaps: 1, pendingGaps: 0 });
     expect(lease).toMatchObject({ status: "queued", reviewableVersionNumber: null, progress: { versionNumber: null, total: 0 } });
   });
 });
@@ -53,6 +53,27 @@ describe("GET /documents/:id", () => {
   it("404 for an unknown id", async () => {
     const res = await h.app.inject({ method: "GET", url: "/documents/doc-nope" });
     expect(res.statusCode).toBe(404);
+  });
+
+  it("a pending gap counts as something to review", async () => {
+    const up = (await uploadDocument(h.app, "invoice", fixturePdf("invoice-001.pdf"))).json<UploadAcceptedDto>();
+    await markExtracted(h.db, up.extractionId, INVOICE_FIELDS); // due_date is a gap, nothing reviewed
+    const doc = (await h.app.inject({ method: "GET", url: `/documents/${up.documentId}` })).json<DocumentDetailDto>();
+    expect(doc.progress).toMatchObject({ total: 5, pending: 5, gaps: 1, pendingGaps: 1 });
+  });
+
+  it("an extracting attempt with an expired lease reports heartbeatLost", async () => {
+    const up = (await uploadDocument(h.app, "lease", fixturePdf("lease-excerpt-001.pdf"))).json<UploadAcceptedDto>();
+    const lease = (ms: number) =>
+      h.db.extraction.update({
+        where: { id: up.extractionId },
+        data: { status: "extracting", attempt: 1, attemptToken: "00000000-0000-4000-8000-000000000001", leaseExpiresAt: new Date(Date.now() + ms) },
+      });
+    const extraction = async () => (await h.app.inject({ method: "GET", url: `/documents/${up.documentId}` })).json<DocumentDetailDto>().currentVersion.extraction;
+    await lease(60_000);
+    expect(await extraction()).toMatchObject({ status: "extracting", heartbeatLost: false, leaseExpiresAt: expect.any(String) });
+    await lease(-1_000);
+    expect(await extraction()).toMatchObject({ heartbeatLost: true });
   });
 
   it("while queued: status and current version, no values yet", async () => {
@@ -86,14 +107,14 @@ describe("GET /documents/:id/progress", () => {
   it("counts the reviewable version; buckets add up to the total; gaps counted separately", async () => {
     const { up } = await seedReviewedInvoice();
     const progress = (await h.app.inject({ method: "GET", url: `/documents/${up.documentId}/progress` })).json<ProgressDto>();
-    expect(progress).toEqual({ versionNumber: 1, total: 5, pending: 2, approved: 2, corrected: 1, carriedOver: 0, gaps: 1 });
+    expect(progress).toEqual({ versionNumber: 1, total: 5, pending: 2, approved: 2, corrected: 1, carriedOver: 0, gaps: 1, pendingGaps: 0 });
     expect(progress.pending + progress.approved + progress.corrected + progress.carriedOver).toBe(progress.total);
   });
 
   it("is zero, for no version, before anything is extracted", async () => {
     const up = (await uploadDocument(h.app, "lease", fixturePdf("lease-excerpt-001.pdf"))).json<UploadAcceptedDto>();
     const progress = (await h.app.inject({ method: "GET", url: `/documents/${up.documentId}/progress` })).json<ProgressDto>();
-    expect(progress).toEqual({ versionNumber: null, total: 0, pending: 0, approved: 0, corrected: 0, carriedOver: 0, gaps: 0 });
+    expect(progress).toEqual({ versionNumber: null, total: 0, pending: 0, approved: 0, corrected: 0, carriedOver: 0, gaps: 0, pendingGaps: 0 });
   });
 });
 

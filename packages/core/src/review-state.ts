@@ -21,13 +21,16 @@ export interface ProgressCounts {
   carriedOver: number;
   /** Counted separately (a gap is also in one of the buckets above). */
   gaps: number;
+  /** Gaps still waiting for a reviewer — part of `pending`, so "to review" includes them. */
+  pendingGaps: number;
 }
 
 export function countProgress(values: { isGap: boolean; bucket: ReviewBucket }[]): ProgressCounts {
-  const counts: ProgressCounts = { total: 0, pending: 0, approved: 0, corrected: 0, carriedOver: 0, gaps: 0 };
+  const counts: ProgressCounts = { total: 0, pending: 0, approved: 0, corrected: 0, carriedOver: 0, gaps: 0, pendingGaps: 0 };
   for (const v of values) {
     counts.total++;
     if (v.isGap) counts.gaps++;
+    if (v.isGap && v.bucket === "pending") counts.pendingGaps++;
     if (v.bucket === "carried_over") counts.carriedOver++;
     else counts[v.bucket]++;
   }

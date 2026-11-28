@@ -65,6 +65,10 @@ export interface ExtractionDto {
   attempt: number;
   maxAttempts: number;
   nextAttemptAt: string;
+  /** While extracting: when the running attempt's lease runs out unless the worker heartbeats. */
+  leaseExpiresAt: string | null;
+  /** Extracting with an expired lease (by the server's clock): the worker died; the reconciler will recover it. */
+  heartbeatLost: boolean;
   lastError: string | null;
   lastErrorKind: string | null;
   provider: string | null;

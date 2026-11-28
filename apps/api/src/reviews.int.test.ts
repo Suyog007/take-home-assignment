@@ -50,7 +50,7 @@ describe("POST /values/:id/review — approve", () => {
     const res = await review(ids.due_date, { decision: "approved", note: "confirmed, not in the document" });
     expect(res.statusCode).toBe(201);
     expect(res.json<ReviewAcceptedDto>().value).toMatchObject({ isGap: true, bucket: "approved", effectiveValue: { value: null, currency: null } });
-    expect(res.json<ReviewAcceptedDto>().progress).toMatchObject({ gaps: 1, approved: 1 });
+    expect(res.json<ReviewAcceptedDto>().progress).toMatchObject({ gaps: 1, pendingGaps: 0, approved: 1 });
   });
 });
 
@@ -209,7 +209,7 @@ describe("progress buckets add up to the total", () => {
     await review(ids.total_amount, { decision: "approved", basedOnReviewId: total?.latestReview?.id ?? null });
 
     const p = await progressOf(up.documentId);
-    expect(p).toEqual({ versionNumber: 1, total: 5, pending: 2, approved: 3, corrected: 0, carriedOver: 0, gaps: 1 });
+    expect(p).toEqual({ versionNumber: 1, total: 5, pending: 2, approved: 3, corrected: 0, carriedOver: 0, gaps: 1, pendingGaps: 0 });
     expect(sumsToTotal(p)).toBe(true);
   });
 });
