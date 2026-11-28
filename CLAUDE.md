@@ -62,10 +62,11 @@ pnpm install
 pnpm check                         # turbo: generate + lint + typecheck + test + build
 pnpm test:integration              # needs `docker compose up -d postgres redis`; uses a throwaway lomi_test DB
 pnpm turbo run test --filter @lomi/core
-docker compose up --build          # postgres + redis → migrate (migrations + seed) → api, worker
+docker compose up --build          # postgres + redis → migrate (migrations + seed) → api, worker (one shared image)
 LLM_PROVIDER=fake FAKE_LLM_DELAY_MS=15000 docker compose up -d worker   # fake LLM, slow mode
 ```
 
+- Check free disk (`df -h /`) before every Docker build; under ~3 GB, ask the user first. Never prune Docker data without asking.
 - Host ports: Postgres **55432**, Redis **56379** (uncommon on purpose; a local Postgres on 5432 would otherwise shadow compose).
 - Dev DB: `postgresql://lomi:lomi@localhost:55432/lomi`. Schema changes: edit `packages/db/prisma/schema.prisma`, then `prisma migrate dev --create-only`, review the SQL, apply. Invariants Prisma can't express go in migration SQL **and** a declaration in the schema where possible (so Prisma sees no drift).
 - Toolchain pins: Node 22, pnpm 11, TypeScript 6.0.x (typescript-eslint doesn't support TS 7 yet), Prisma 7.10.1 (npm `latest` is an 8.0 RC). Respect pnpm's minimum release age — pin an older version rather than adding `minimumReleaseAgeExclude`. Build scripts allowed only for `prisma`, `@prisma/engines`.

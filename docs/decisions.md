@@ -257,6 +257,13 @@ upload ─► Postgres: extraction queued ─► (enqueue, fail-fast) ─► Red
 - **Validation:** reviewer required (trimmed, ≤100), note ≤2,000, corrected value required for `corrected` and forbidden for `approved`, unknown fields rejected → 400. Unknown value → 404.
 - **Progress** after every review is returned; each value is in exactly one bucket (pending / approved / corrected / carried_over), so the buckets always add up to the total. A human review on a carried-over value moves it to `approved`/`corrected`.
 
+## 24. Docker image (M6)
+
+- **One shared image** (`lomi-extraction-app`, ~570 MB) for api, worker and migrate; compose builds it once (on `migrate`) and runs it with a different command per service (`pull_policy: never` on the others).
+- Before: three images (~500 MB each) and three full builder stages per `up --build` — about 5 GB of disk per rebuild. After: one install, one build, one image — about 2.3 GB per full rebuild.
+- Stages: `turbo prune` (api + worker + db and their workspace deps) → builder (all deps, `turbo build`) → prod-deps (`pnpm install --prod`) → runtime (prod `node_modules` + compiled `dist/` + Prisma schema/migrations/config; no sources).
+- Trade-off accepted: every service carries the others' compiled code (a few hundred KB) and the Prisma CLI (~150 MB, needed only by migrate). Per-service minimal images would matter for production deploys, not for one `docker compose up`. The web image (M7) stays separate (static files on nginx).
+
 ## 22. Carried into later milestones
 
 - **README (M8)** — the repo's `README.md` is still the assignment brief until M8 replaces it; these lines must be in it:
