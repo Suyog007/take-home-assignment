@@ -8,7 +8,7 @@ import { Queue } from "bullmq";
 import { Redis } from "ioredis";
 import { pino } from "pino";
 import { buildApp, type App } from "../app.js";
-import { createEnqueuer, type ExtractionEnqueuer } from "../queue.js";
+import { createEnqueuer, type ExtractionEnqueuer } from "@lomi/queue";
 
 export const TEST_REDIS_URL = process.env.TEST_REDIS_URL ?? "redis://localhost:56379/15";
 /** Nothing listens here: stands in for "Redis is down". */

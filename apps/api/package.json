@@ -18,7 +18,8 @@
     "fastify": "5.12.8",
     "ioredis": "6.1.0",
     "pino": "10.4.0",
-    "zod": "4.6.7"
+    "zod": "4.6.7",
+    "@lomi/queue": "workspace:*"
   },
   "devDependencies": {
     "@lomi/config": "workspace:*",

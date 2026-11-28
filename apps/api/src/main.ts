@@ -2,7 +2,7 @@ import { createDb } from "@lomi/db";
 import { pino } from "pino";
 import { buildApp } from "./app.js";
 import { loadConfig } from "./config.js";
-import { createEnqueuer } from "./queue.js";
+import { createEnqueuer } from "@lomi/queue";
 
 const config = loadConfig();
 const log = pino({ name: "api", level: config.LOG_LEVEL });

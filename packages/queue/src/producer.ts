@@ -1,4 +1,5 @@
-// Producer side of the extraction queue. Built to fail fast: an upload must
+// Producer side of the extraction queue, shared by the API (uploads, retry) and
+// the worker (backoff re-enqueue, reconciler). Built to fail fast: an upload must
 // never wait on Redis. The job row is already `queued` in Postgres before we
 // get here, so a failed enqueue only delays the work until the worker's
 // reconciler picks it up — it never loses it.
@@ -10,7 +11,8 @@ import type { Logger } from "pino";
 export type EnqueueResult = { ok: true; jobId: string } | { ok: false; jobId: string; error: string };
 
 export interface ExtractionEnqueuer {
-  enqueue(job: ExtractionJob): Promise<EnqueueResult>;
+  /** `delayMs`: run no earlier than this (retry backoff). Postgres `next_attempt_at` stays the source of truth. */
+  enqueue(job: ExtractionJob, opts?: { delayMs?: number }): Promise<EnqueueResult>;
   isReady(): boolean;
   close(): Promise<void>;
 }
@@ -60,11 +62,12 @@ export function createEnqueuer(redisUrl: string, opts: { timeoutMs: number; log:
   });
 
   return {
-    async enqueue(job) {
+    async enqueue(job, enqueueOpts) {
       const jobId = extractionJobId(job);
       if (!queue || !ready) return { ok: false, jobId, error: "redis not connected" };
       try {
-        await withTimeout(queue.add("extract", job, { jobId }), opts.timeoutMs);
+        const delay = Math.max(0, Math.round(enqueueOpts?.delayMs ?? 0));
+        await withTimeout(queue.add("extract", job, { jobId, ...(delay > 0 ? { delay } : {}) }), opts.timeoutMs);
         return { ok: true, jobId };
       } catch (err) {
         return { ok: false, jobId, error: err instanceof Error ? err.message : String(err) };
