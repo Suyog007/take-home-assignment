@@ -27,7 +27,6 @@ const envSchema = z
     RECONCILE_INTERVAL_MS: ms(15_000),
     /** Backoff before attempt n+1 = BACKOFF_BASE_MS * 2^(n-1). */
     BACKOFF_BASE_MS: ms(5_000),
-    MAX_ATTEMPTS: z.coerce.number().int().min(1).default(3),
     WORKER_CONCURRENCY: z.coerce.number().int().min(1).default(2),
     /** On SIGTERM, how long a running attempt may keep going before it is released. */
     SHUTDOWN_GRACE_MS: ms(20_000),
