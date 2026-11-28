@@ -25,5 +25,5 @@ export function createProvider(config: WorkerConfig): LlmProvider {
 }
 
 export function modelFor(llmModel: string, provider: LlmProvider): string {
-  return provider.name === "fake" ? "fake-extractor-1" : llmModel || "unset";
+  return provider.name === "fake" ? "fake-extractor-1" : llmModel;
 }

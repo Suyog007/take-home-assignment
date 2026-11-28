@@ -2,6 +2,11 @@ import { z } from "zod";
 
 const ms = (fallback: number) => z.coerce.number().int().nonnegative().default(fallback);
 
+/** Used when LLM_MODEL is unset or empty, so the API key is the only thing a new setup needs. */
+export const DEFAULT_LLM_MODEL = "deepseek-v4p1-flash";
+// Compose passes unset variables as "" — treat blank like missing.
+const blankToUndefined = (v: unknown) => (typeof v === "string" && v.trim() === "" ? undefined : v);
+
 const envSchema = z
   .object({
     DATABASE_URL: z.string().min(1),
@@ -10,7 +15,7 @@ const envSchema = z
 
     LLM_PROVIDER: z.enum(["fireworks", "fake"]).default("fireworks"),
     FIREWORKS_API_KEY: z.string().default(""),
-    LLM_MODEL: z.string().default(""),
+    LLM_MODEL: z.preprocess(blankToUndefined, z.string().trim().default(DEFAULT_LLM_MODEL)),
     FALLBACK_MODEL: z.string().default(""),
     /** Hard limit per LLM call. */
     LLM_TIMEOUT_MS: ms(60_000),
