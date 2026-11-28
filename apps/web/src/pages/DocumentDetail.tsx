@@ -185,7 +185,11 @@ function DocumentDetailPage() {
           <div className="values">
             <ReviewNoticesBanner />
             {v.values.length === 0 ? (
-              <p className="muted">No values for this version yet — the PDF was parsed, but extraction hasn't produced values.</p>
+              <p className="muted">
+                {isActive(v.extraction.status)
+                  ? "Extracting… values appear here as soon as the model's answer has been verified."
+                  : "No values for this version — the PDF was parsed, but extraction didn't produce values."}
+              </p>
             ) : null}
             {(Object.keys(SECTION_TITLE) as Section[]).map((s) =>
               grouped[s].length > 0 ? (
