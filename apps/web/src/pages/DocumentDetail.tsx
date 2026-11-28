@@ -1,0 +1,199 @@
+import type { ValueWithHistoryDto } from "@lomi/core";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useMemo, useState } from "react";
+import { Link, useParams, useSearchParams } from "react-router";
+import { api } from "../api.js";
+import { DocumentText } from "../components/DocumentText.js";
+import { ExtractionNotice } from "../components/ExtractionNotice.js";
+import { ProgressBar } from "../components/ProgressBar.js";
+import { FakeBadge, StatusBadge } from "../components/StatusBadge.js";
+import { UploadDialog } from "../components/UploadDialog.js";
+import { ValueCard } from "../components/ValueCard.js";
+import { timeAgo } from "../format.js";
+import { isActive, sections, type Section } from "../logic.js";
+
+const SECTION_TITLE: Record<Section, string> = {
+  needsReview: "Needs review",
+  gaps: "Gaps — not found in the document",
+  carriedOver: "Carried over (evidence unchanged)",
+  reviewed: "Reviewed",
+};
+/** Pending sections are always open; settled ones start collapsed. */
+const COLLAPSED_BY_DEFAULT: Record<Section, boolean> = { needsReview: false, gaps: false, carriedOver: true, reviewed: true };
+
+export function DocumentDetail() {
+  const { id = "" } = useParams();
+  const [search, setSearch] = useSearchParams();
+  const queryClient = useQueryClient();
+  const [selected, setSelected] = useState<string | null>(null);
+  const [uploading, setUploading] = useState(false);
+
+  const doc = useQuery({
+    queryKey: ["document", id],
+    queryFn: () => api.getDocument(id),
+    refetchInterval: (q) => (q.state.data && isActive(q.state.data.status) ? 2_000 : false),
+  });
+  const versions = useQuery({
+    queryKey: ["versions", id],
+    queryFn: () => api.listVersions(id),
+    refetchInterval: (q) => (q.state.data?.some((v) => isActive(v.extraction.status)) ? 2_000 : false),
+  });
+
+  // Default view: the version under review (latest extracted), else the current one.
+  const requested = Number(search.get("v")) || null;
+  const versionNumber = requested ?? doc.data?.reviewableVersionNumber ?? doc.data?.currentVersion.versionNumber ?? null;
+
+  const version = useQuery({
+    queryKey: ["version", id, versionNumber],
+    queryFn: () => api.getVersion(id, versionNumber ?? 1),
+    enabled: versionNumber !== null,
+    refetchInterval: (q) => (q.state.data && isActive(q.state.data.extraction.status) ? 2_000 : false),
+  });
+
+  const retry = useMutation({
+    mutationFn: () => api.retry(id),
+    onSuccess: () => queryClient.invalidateQueries(),
+  });
+
+  const grouped = useMemo(() => sections(version.data?.values ?? []), [version.data]);
+  const ranges = useMemo(
+    () =>
+      (version.data?.values ?? []).flatMap((v) =>
+        v.evidenceStart !== null && v.evidenceEnd !== null ? [{ valueId: v.id, start: v.evidenceStart, end: v.evidenceEnd }] : [],
+      ),
+    [version.data],
+  );
+
+  if (doc.isPending) return <main className="page"><p className="muted">Loading…</p></main>;
+  if (doc.error) {
+    return (
+      <main className="page">
+        <Link to="/">← Documents</Link>
+        <div className="notice notice-error">Could not load this document: {doc.error.message}</div>
+      </main>
+    );
+  }
+
+  const d = doc.data;
+  const v = version.data;
+  const current = d.currentVersion;
+  const viewingCurrent = versionNumber === current.versionNumber;
+  const readOnly = !v?.reviewable;
+  const selectVersion = (n: number | null) => {
+    setSelected(null);
+    setSearch(n === null ? {} : { v: String(n) });
+  };
+
+  return (
+    <main className="page">
+      <div className="page-head">
+        <div>
+          <Link to="/" className="back">
+            ← Documents
+          </Link>
+          <h1>{d.title}</h1>
+        </div>
+        <button className="btn" onClick={() => setUploading(true)}>
+          Upload new version
+        </button>
+      </div>
+
+      <div className="detail-meta">
+        <label>
+          Version{" "}
+          <select value={versionNumber ?? ""} onChange={(e) => selectVersion(Number(e.target.value))} aria-label="Version">
+            {(versions.data ?? []).slice().reverse().map((ver) => (
+              <option key={ver.versionNumber} value={ver.versionNumber}>
+                v{ver.versionNumber}
+                {ver.versionNumber === current.versionNumber ? " (current)" : ""} — {ver.extraction.status}
+                {ver.versionNumber === d.reviewableVersionNumber ? ", under review" : ""}
+              </option>
+            ))}
+          </select>
+        </label>
+        {v ? (
+          <>
+            <StatusBadge status={v.extraction.status} heartbeatLost={v.extraction.heartbeatLost} />
+            {v.extraction.model ? <span className="muted">{v.extraction.model}</span> : null}
+            {v.extraction.isFake ? <FakeBadge /> : null}
+            {v.extraction.finishedAt ? <span className="muted">· {timeAgo(v.extraction.finishedAt)}</span> : null}
+          </>
+        ) : null}
+        {v?.reviewable ? <ProgressBar progress={d.progress} /> : null}
+      </div>
+
+      {/* The current version is still being worked on while an older one is under review. */}
+      {!viewingCurrent && isActive(current.extraction.status) ? (
+        <div className="notice notice-info" role="status">
+          <div>
+            <strong>v{current.versionNumber} is {current.extraction.status}.</strong>{" "}
+            You can keep reviewing v{versionNumber}; when v{current.versionNumber} is extracted, reviews whose evidence didn't change carry over.
+          </div>
+        </div>
+      ) : null}
+      {!viewingCurrent && current.extraction.status === "failed" ? (
+        <ExtractionNotice extraction={current.extraction} isCurrent onRetry={() => retry.mutate()} retrying={retry.isPending} />
+      ) : null}
+      {v ? <ExtractionNotice extraction={v.extraction} isCurrent={viewingCurrent} onRetry={() => retry.mutate()} retrying={retry.isPending} /> : null}
+      {v && readOnly && v.extraction.status === "extracted" ? (
+        <div className="notice notice-info" role="status">
+          <div>
+            <strong>Viewing v{v.versionNumber} — read-only.</strong> Only the latest extracted version (v{d.reviewableVersionNumber}) can be reviewed.{" "}
+            <button className="link" onClick={() => selectVersion(d.reviewableVersionNumber)}>
+              Go to v{d.reviewableVersionNumber}
+            </button>
+          </div>
+        </div>
+      ) : null}
+
+      {v && v.values.length > 0 ? (
+        <div className="detail-grid">
+          <div className="values">
+            {(Object.keys(SECTION_TITLE) as Section[]).map((s) =>
+              grouped[s].length > 0 ? (
+                <ValueSection key={s} section={s} values={grouped[s]}>
+                  {(value) => (
+                    <ValueCard
+                      key={value.id}
+                      value={value}
+                      documentId={id}
+                      versionNumber={v.versionNumber}
+                      readOnly={readOnly}
+                      selected={selected === value.id}
+                      onSelect={() => setSelected(value.id)}
+                      onVersionNotReviewable={(n) => selectVersion(n)}
+                    />
+                  )}
+                </ValueSection>
+              ) : null,
+            )}
+          </div>
+          <aside className="text-panel">
+            <h2>
+              Document text <span className="muted">(v{v.versionNumber}, {v.parserName} {v.parserVersion})</span>
+            </h2>
+            {v.parsedText ? <DocumentText text={v.parsedText} ranges={ranges} selectedId={selected} onSelect={setSelected} /> : null}
+          </aside>
+        </div>
+      ) : null}
+
+      {uploading ? (
+        <UploadDialog mode="version" document={d} onClose={() => setUploading(false)} onUploaded={() => { setUploading(false); selectVersion(null); }} />
+      ) : null}
+    </main>
+  );
+}
+
+function ValueSection(props: { section: Section; values: ValueWithHistoryDto[]; children: (v: ValueWithHistoryDto) => React.ReactNode }) {
+  const [collapsed, setCollapsed] = useState(COLLAPSED_BY_DEFAULT[props.section]);
+  return (
+    <section className={`value-section section-${props.section}`}>
+      <h2>
+        <button className="section-toggle" onClick={() => setCollapsed(!collapsed)} aria-expanded={!collapsed}>
+          {collapsed ? "▸" : "▾"} {SECTION_TITLE[props.section]} <span className="count">{props.values.length}</span>
+        </button>
+      </h2>
+      {collapsed ? null : props.values.map(props.children)}
+    </section>
+  );
+}

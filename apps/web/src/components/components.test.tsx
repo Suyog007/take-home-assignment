@@ -1,0 +1,118 @@
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { render, screen, waitFor } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import type { ReactNode } from "react";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { doc, extraction, review, value } from "../__tests__/fixtures.js";
+import { ReviewerProvider } from "./ReviewerProvider.js";
+import { UploadDialog } from "./UploadDialog.js";
+import { ValueCard } from "./ValueCard.js";
+
+function wrap(ui: ReactNode) {
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } });
+  return render(
+    <QueryClientProvider client={client}>
+      <ReviewerProvider>{ui}</ReviewerProvider>
+    </QueryClientProvider>,
+  );
+}
+
+const card = (v: ReturnType<typeof value>, readOnly = false) => (
+  <ValueCard value={v} documentId="doc-1" versionNumber={2} readOnly={readOnly} selected={false} onSelect={() => undefined} onVersionNotReviewable={() => undefined} />
+);
+
+beforeEach(() => localStorage.setItem("lomi.reviewer", "ana"));
+afterEach(() => {
+  localStorage.clear();
+  vi.unstubAllGlobals();
+});
+
+describe("ValueCard", () => {
+  it("a gap shows its reason and gap-specific actions", () => {
+    wrap(card(value("median_household_income", { isGap: true, rawValue: null, normalizedValue: null, evidence: null, gapReason: "not found in document: The report does not state it." })));
+    expect(screen.getByText("GAP")).toBeInTheDocument();
+    expect(screen.getByText("not found in document: The report does not state it.")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Confirm not in document" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Fill in…" })).toBeInTheDocument();
+  });
+
+  it("a changed value shows the previous value and who reviewed it", () => {
+    wrap(
+      card(
+        value("total_amount", {
+          fieldType: "money", rawValue: "$6,126.45", normalizedValue: "6126.45", currency: "USD", carryOverResult: "evidence_changed",
+          previous: { valueId: "p", versionNumber: 1, isGap: false, rawValue: "$5,230.29", normalizedValue: "5230.29", currency: "USD", evidence: "Total Due: $5,230.29", gapReason: null, latestReview: review({ reviewer: "ana", note: "checked against the PDF" }) },
+        }),
+      ),
+    );
+    expect(screen.getByText("CHANGED since v1")).toBeInTheDocument();
+    expect(screen.getByText(/5,230\.29 USD/)).toBeInTheDocument();
+    expect(screen.getByText(/approved by ana/)).toBeInTheDocument();
+    expect(screen.getByText(/6,126\.45 USD/)).toBeInTheDocument();
+    expect(screen.getByText(/from “\$6,126\.45”/)).toBeInTheDocument(); // raw differs → shown
+  });
+
+  it("hides the raw value when it's the same as the shown value", () => {
+    wrap(card(value("issue_date", { fieldType: "date", rawValue: "2025-09-14", normalizedValue: "2025-09-14" })));
+    expect(screen.queryByText(/from “/)).toBeNull();
+  });
+
+  it("a carried-over value is marked as such and can still be approved or corrected", () => {
+    wrap(card(value("vendor_name", { bucket: "carried_over", latestReview: review({ origin: "carried_over", reviewer: "ana" }), previous: { valueId: "p", versionNumber: 1, isGap: false, rawValue: "x", normalizedValue: "x", currency: null, evidence: "x", gapReason: null, latestReview: null } })));
+    expect(screen.getByText("carried from v1")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Approve again" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Correct…" })).toBeInTheDocument();
+  });
+
+  it("an older (read-only) version has no review actions", () => {
+    wrap(card(value("invoice_number"), true));
+    expect(screen.queryByRole("button", { name: "Approve" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Correct…" })).toBeNull();
+  });
+
+  it("a 409 reloads the value and says who reviewed it", async () => {
+    const fetchMock = vi.fn((url: string, init?: RequestInit) => {
+      if (init?.method === "POST") {
+        return Promise.resolve(new Response(JSON.stringify({ error: { code: "stale_review", message: "stale", details: { latestReviewId: "r-ben" } } }), { status: 409 }));
+      }
+      // GET /documents/doc-1/versions/2 — the reloaded version, now with Ben's review.
+      expect(url).toBe("/api/documents/doc-1/versions/2");
+      return Promise.resolve(new Response(JSON.stringify({ values: [value("total_amount", { latestReview: review({ id: "r-ben", reviewer: "ben" }) })] }), { status: 200 }));
+    });
+    vi.stubGlobal("fetch", fetchMock);
+
+    wrap(card(value("total_amount")));
+    await userEvent.click(screen.getByRole("button", { name: "Approve" }));
+
+    expect(await screen.findByRole("alert")).toHaveTextContent("Someone else reviewed this just now (approved by ben). Check it and review again if needed.");
+    const post = fetchMock.mock.calls.find(([, init]) => init?.method === "POST");
+    const sent = post?.[1]?.body;
+    expect(typeof sent).toBe("string");
+    expect(JSON.parse(sent as string)).toMatchObject({ decision: "approved", reviewer: "ana", basedOnReviewId: null });
+  });
+
+  it("asks for the reviewer name once, then remembers it", async () => {
+    localStorage.clear();
+    vi.stubGlobal("fetch", vi.fn(() => Promise.resolve(new Response(JSON.stringify({}), { status: 201 }))));
+    wrap(card(value("invoice_number")));
+    await userEvent.click(screen.getByRole("button", { name: "Approve" }));
+    await userEvent.type(await screen.findByLabelText("Your name"), "Dana");
+    await userEvent.click(screen.getByRole("button", { name: "Continue" }));
+    await waitFor(() => expect(localStorage.getItem("lomi.reviewer")).toBe("Dana"));
+  });
+});
+
+describe("UploadDialog (new version)", () => {
+  it("warns that uploading supersedes a version that is still extracting", () => {
+    const d = doc("doc-1", { status: "extracting" });
+    d.currentVersion = { ...d.currentVersion, versionNumber: 2, extraction: extraction({ status: "extracting" }) };
+    wrap(<UploadDialog mode="version" document={d} onClose={() => undefined} onUploaded={() => undefined} />);
+    expect(screen.getByText("Version 2 is still extracting.")).toBeInTheDocument();
+    expect(screen.getByText(/supersedes it/)).toBeInTheDocument();
+  });
+
+  it("no warning when the current version is done", () => {
+    wrap(<UploadDialog mode="version" document={doc("doc-1")} onClose={() => undefined} onUploaded={() => undefined} />);
+    expect(screen.queryByText(/supersedes/)).toBeNull();
+  });
+});
