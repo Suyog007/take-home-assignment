@@ -281,7 +281,7 @@ upload ─► Postgres: extraction queued ─► (enqueue, fail-fast) ─► Red
 ## 22. Carried into later milestones
 
 - **README (M8)** — done: the brief moved to `docs/assignment-brief.md`, and `README.md` includes these lines:
-  - If the worker is killed, a document shows `extracting` for up to ~90 s (the lease time) before it recovers on its own.
+  - If the worker is killed, a document shows `extracting` for about 1.5–2 minutes (the 90 s lease, plus up to 15 s until the next recovery pass) before it recovers on its own.
   - Use `docker compose up --build` after pulling changes (an old `migrate` image won't apply new migrations).
 - ~~UI (M7) — heartbeat-lost message and "previous attempt"~~ done in M7 (§25).
 
