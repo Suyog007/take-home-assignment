@@ -7,3 +7,4 @@ export {
   type NewDocumentInput,
 } from "./documents.js";
 export { seedFixtures, type SeedOutcome } from "./seed.js";
+export { LLM_CALL_HISTORY_ORDER } from "./llm-calls.js";
