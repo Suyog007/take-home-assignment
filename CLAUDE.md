@@ -62,7 +62,9 @@ pnpm install
 pnpm check                         # turbo: generate + lint + typecheck + test + build
 pnpm test:integration              # needs `docker compose up -d postgres redis`; uses a throwaway lomi_test DB
 pnpm turbo run test --filter @lomi/core
-docker compose up --build          # postgres + redis → migrate (migrations + seed) → api, worker (one shared image)
+docker compose up --build          # postgres + redis → migrate (migrations + seed) → api, worker (one shared image) → web (nginx)
+# UI: http://localhost:8080   API: http://localhost:3000 (also /api via the UI)
+pnpm --filter @lomi/web dev        # Vite dev server, proxies /api to localhost:3000
 LLM_PROVIDER=fake FAKE_LLM_DELAY_MS=15000 docker compose up -d worker   # fake LLM, slow mode
 ```
 

@@ -264,12 +264,24 @@ upload ─► Postgres: extraction queued ─► (enqueue, fail-fast) ─► Red
 - Stages: `turbo prune` (api + worker + db and their workspace deps) → builder (all deps, `turbo build`) → prod-deps (`pnpm install --prod`) → runtime (prod `node_modules` + compiled `dist/` + Prisma schema/migrations/config; no sources).
 - Trade-off accepted: every service carries the others' compiled code (a few hundred KB) and the Prisma CLI (~150 MB, needed only by migrate). Per-service minimal images would matter for production deploys, not for one `docker compose up`. The web image (M7) stays separate (static files on nginx).
 
+## 25. Review UI (M7)
+
+- **Vite + React + React Query + React Router**, plain CSS. Served by its **own nginx image** (~60 MB) on host port 8080; nginx proxies `/api/*` to the api container (same origin, no CORS; `client_max_body_size 12m` so the API's 413 is what users see). In dev, Vite proxies `/api` the same way.
+- **List** groups documents into *Needs attention* (failed, or anything left to review — pending gaps included: "1 to review (1 gap)"), *In progress* (queued/extracting), *Done*. Each row: status, current version (and "reviewing vN" when an older version is under review), progress bar, carried-over count, FAKE badge, Retry on failed, heartbeat-lost warning.
+- **Detail** defaults to the version under review (latest extracted). Sections in order: *Needs review* (changed-since-last-version first), *Gaps*, *Carried over* (collapsed, still approvable/correctable), *Reviewed* (collapsed). Each card: value (raw shown only when it differs from the displayed value), verbatim quote, "show in text" highlighting the exact stored positions in the version's text (overlapping quotes handled), previous value + who reviewed it for changed values, latest review line.
+- **Banners:** failed + Retry (current version only); "Extracting · attempt n of 3"; an older error shown as "previous attempt: …"; **"Worker heartbeat lost, recovering…"** once the lease has expired (computed by the API's clock: `heartbeatLost`); "vN is extracting — keep reviewing vM"; read-only notice on older versions; FAKE badge.
+- **Reviewer name** asked once (modal) and remembered in localStorage (wrapped in try/catch — private mode falls back to memory); changeable in the header.
+- **409s:** `stale_review` refetches the version and says "Someone else reviewed this just now (approved by ben)…"; `version_not_reviewable` says the version became read-only and switches to the reviewable one.
+- **Uploads:** new document (type, optional title, PDF) and new version; the version dialog warns when the current version is still queued/extracting that the upload supersedes it.
+- **Polling** every 2 s only while the list/document/version has something queued or extracting; otherwise refetch on focus and after actions.
+- API additions for the UI: `leaseExpiresAt` + `heartbeatLost` on extractions, `pendingGaps` in progress, `GET /documents/:id/versions` used by the switcher.
+
 ## 22. Carried into later milestones
 
 - **README (M8)** — the repo's `README.md` is still the assignment brief until M8 replaces it; these lines must be in it:
   - If the worker is killed, a document shows `extracting` for up to ~90 s (the lease time) before it recovers on its own.
   - Use `docker compose up --build` after pulling changes (an old `migrate` image won't apply new migrations).
-- **UI (M7)** — once an `extracting` extraction's lease has expired, show "worker heartbeat lost, recovering…" instead of a plain spinner, so it doesn't look stuck. Needs `leaseExpiresAt` in `ExtractionDto` (add in M7). While a retry is running, show the previous attempt's error as "previous attempt: …".
+- ~~UI (M7) — heartbeat-lost message and "previous attempt"~~ done in M7 (§25).
 
 ## Design review amendments (2026-11-28)
 
