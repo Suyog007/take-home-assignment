@@ -21,6 +21,8 @@ const SECTION_TITLE: Record<Section, string> = {
   carriedOver: "Carried over (evidence unchanged)",
   reviewed: "Reviewed",
 };
+/** On a read-only version nothing can be acted on, so unreviewed values get a neutral title instead of "Needs review". */
+const READ_ONLY_TITLE: Partial<Record<Section, string>> = { needsReview: "Not reviewed" };
 /** Pending sections are always open; settled ones start collapsed. */
 const COLLAPSED_BY_DEFAULT: Record<Section, boolean> = { needsReview: false, gaps: false, carriedOver: true, reviewed: true };
 
@@ -236,10 +238,10 @@ function ValueSection(props: {
   // On a read-only version there's nothing to act on, so nothing is hidden.
   const [collapsed, setCollapsed] = useState(!props.readOnly && COLLAPSED_BY_DEFAULT[props.section]);
   return (
-    <section className={`value-section section-${props.section}`}>
+    <section className={`value-section section-${props.section}${props.readOnly ? " section-readonly" : ""}`}>
       <h2>
         <button className="section-toggle" onClick={() => setCollapsed(!collapsed)} aria-expanded={!collapsed}>
-          {collapsed ? "▸" : "▾"} {SECTION_TITLE[props.section]} <span className="count">{props.values.length}</span>
+          {collapsed ? "▸" : "▾"} {(props.readOnly && READ_ONLY_TITLE[props.section]) || SECTION_TITLE[props.section]} <span className="count">{props.values.length}</span>
         </button>
       </h2>
       {collapsed ? null : props.values.map(props.children)}
