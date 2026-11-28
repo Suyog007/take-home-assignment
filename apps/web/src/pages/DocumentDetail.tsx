@@ -27,9 +27,10 @@ const READ_ONLY_TITLE: Partial<Record<Section, string>> = { needsReview: "Not re
 const COLLAPSED_BY_DEFAULT: Record<Section, boolean> = { needsReview: false, gaps: false, carriedOver: true, reviewed: true };
 
 export function DocumentDetail() {
+  const { id } = useParams();
   return (
     <ReviewCooldownProvider>
-      <ReviewNoticesProvider>
+      <ReviewNoticesProvider scope={id}>
         <DocumentDetailPage />
       </ReviewNoticesProvider>
     </ReviewCooldownProvider>

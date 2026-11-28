@@ -5,7 +5,7 @@ import type { ReactNode } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { doc, extraction, review, value } from "../__tests__/fixtures.js";
 import { ReviewCooldownProvider, SETTLE_MS } from "./ReviewCooldown.js";
-import { ReviewNoticesBanner, ReviewNoticesProvider } from "./ReviewNotices.js";
+import { ReviewNoticesBanner, ReviewNoticesProvider, useReviewNotices } from "./ReviewNotices.js";
 import { ReviewerProvider } from "./ReviewerProvider.js";
 import { UploadDialog } from "./UploadDialog.js";
 import { ValueCard } from "./ValueCard.js";
@@ -163,6 +163,28 @@ describe("ValueCard", () => {
     rerender(page(false));
     expect(screen.getByRole("alert")).toHaveTextContent(text);
     await userEvent.click(screen.getByRole("button", { name: "Dismiss" }));
+    expect(screen.queryByRole("alert")).toBeNull();
+  });
+
+  it("clears the notices when the document changes", async () => {
+    const Show = () => {
+      const { show } = useReviewNotices();
+      return <button onClick={() => show({ valueId: "v1", text: "Someone else reviewed this." })}>conflict</button>;
+    };
+    const page = (scope: string) => (
+      <ReviewNoticesProvider scope={scope}>
+        <ReviewNoticesBanner />
+        <Show />
+      </ReviewNoticesProvider>
+    );
+    const { rerender } = render(page("doc-1"));
+    await userEvent.click(screen.getByRole("button", { name: "conflict" }));
+    expect(screen.getByRole("alert")).toHaveTextContent("Someone else reviewed this.");
+
+    rerender(page("doc-1"));
+    expect(screen.getByRole("alert")).toBeInTheDocument();
+
+    rerender(page("doc-2"));
     expect(screen.queryByRole("alert")).toBeNull();
   });
 

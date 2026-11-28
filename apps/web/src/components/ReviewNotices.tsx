@@ -20,8 +20,15 @@ const Ctx = createContext<Notices>({ notices: [], show: () => undefined, dismiss
 
 export const useReviewNotices = () => useContext(Ctx);
 
-export function ReviewNoticesProvider({ children }: { children: ReactNode }) {
+/** `scope` identifies what the notices are about (the document id); when it changes they are cleared. */
+export function ReviewNoticesProvider({ scope, children }: { scope?: string | undefined; children: ReactNode }) {
   const [notices, setNotices] = useState<ReviewNotice[]>([]);
+  // Going straight from one document to another keeps this provider mounted, so reset during render (no flash of the old notice).
+  const [shownScope, setShownScope] = useState(scope);
+  if (shownScope !== scope) {
+    setShownScope(scope);
+    setNotices([]);
+  }
   const show = useCallback((n: ReviewNotice) => setNotices((all) => [...all.filter((x) => x.valueId !== n.valueId), n]), []);
   const dismiss = useCallback((valueId: string) => setNotices((all) => all.filter((x) => x.valueId !== valueId)), []);
   const value = useMemo(() => ({ notices, show, dismiss }), [notices, show, dismiss]);
