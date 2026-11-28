@@ -67,6 +67,30 @@ describe("ValueCard", () => {
     expect(screen.getByText(/6,126\.45 USD/)).toBeInTheDocument();
   });
 
+  it("approving a corrected value needs an explicit confirmation that names both values", async () => {
+    const fetchMock = vi.fn(() => Promise.resolve(new Response(JSON.stringify({}), { status: 201 })));
+    vi.stubGlobal("fetch", fetchMock);
+    wrap(
+      card(
+        value("total_amount", {
+          fieldType: "money", normalizedValue: "6126.45", currency: "USD", bucket: "corrected",
+          latestReview: review({ decision: "corrected", correctedValue: "6100.00", correctedCurrency: "USD", reviewer: "ana" }),
+        }),
+      ),
+    );
+    expect(screen.queryByRole("button", { name: "Approve again" })).toBeNull();
+    await userEvent.click(screen.getByRole("button", { name: "Approve extracted value…" }));
+    expect(fetchMock).not.toHaveBeenCalled();
+    expect(screen.getByRole("alertdialog")).toHaveTextContent("brings back the extracted value 6,126.45 USD instead of the correction 6,100.00 USD by ana");
+
+    await userEvent.click(screen.getByRole("button", { name: "Keep correction" }));
+    expect(fetchMock).not.toHaveBeenCalled();
+
+    await userEvent.click(screen.getByRole("button", { name: "Approve extracted value…" }));
+    await userEvent.click(screen.getByRole("button", { name: "Replace correction" }));
+    await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(1));
+  });
+
   it("hides the raw value when it's the same as the shown value", () => {
     wrap(card(value("issue_date", { fieldType: "date", rawValue: "2025-09-14", normalizedValue: "2025-09-14" })));
     expect(screen.queryByText(/from “/)).toBeNull();

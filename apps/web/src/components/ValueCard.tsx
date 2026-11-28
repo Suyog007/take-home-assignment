@@ -32,7 +32,7 @@ export function describeReview(r: ReviewDto, fieldType: ValueWithHistoryDto["fie
 export function ValueCard({ value: v, documentId, versionNumber, readOnly, selected, onSelect, onVersionNotReviewable }: Props) {
   const queryClient = useQueryClient();
   const reviewer = useReviewerApi();
-  const [mode, setMode] = useState<"idle" | "correct">("idle");
+  const [mode, setMode] = useState<"idle" | "correct" | "confirmReplace">("idle");
   const [showNote, setShowNote] = useState(false);
   const [note, setNote] = useState("");
   const [corrected, setCorrected] = useState(v.normalizedValue ?? "");
@@ -161,7 +161,25 @@ export function ValueCard({ value: v, documentId, versionNumber, readOnly, selec
         </div>
       ) : null}
 
-      {readOnly ? null : mode === "correct" ? (
+      {readOnly ? null : mode === "confirmReplace" && correction ? (
+        <div className="notice notice-warn confirm" role="alertdialog" aria-label="Replace the correction?">
+          <div>
+            <strong>Replace the correction?</strong>
+            <div className="notice-detail">
+              Approving brings back the extracted value {formatValue(v.fieldType, v.normalizedValue, v.currency)} instead of the correction{" "}
+              {formatValue(v.fieldType, correction.correctedValue, correction.correctedCurrency)} by {correction.reviewer}. The correction stays in the history.
+            </div>
+          </div>
+          <div className="actions">
+            <button className="btn btn-primary" onClick={() => review.mutate("approved")} disabled={review.isPending}>
+              Replace correction
+            </button>
+            <button className="btn btn-ghost" onClick={() => setMode("idle")}>
+              Keep correction
+            </button>
+          </div>
+        </div>
+      ) : mode === "correct" ? (
         <form
           className="correct-form"
           onSubmit={(e) => {
@@ -188,9 +206,16 @@ export function ValueCard({ value: v, documentId, versionNumber, readOnly, selec
         </form>
       ) : (
         <div className="actions">
-          <button className="btn btn-primary" onClick={() => review.mutate("approved")} disabled={review.isPending}>
-            {v.isGap ? "Confirm not in document" : v.bucket === "pending" ? "Approve" : "Approve again"}
-          </button>
+          {correction ? (
+            // Approving would replace the correction with the extracted value: never one click.
+            <button className="btn" onClick={() => setMode("confirmReplace")} disabled={review.isPending}>
+              {v.isGap ? "Mark as not in document…" : "Approve extracted value…"}
+            </button>
+          ) : (
+            <button className="btn btn-primary" onClick={() => review.mutate("approved")} disabled={review.isPending}>
+              {v.isGap ? "Confirm not in document" : v.bucket === "pending" ? "Approve" : "Approve again"}
+            </button>
+          )}
           <button className="btn" onClick={() => setMode("correct")} disabled={review.isPending}>
             {v.isGap ? "Fill in…" : "Correct…"}
           </button>
