@@ -156,9 +156,13 @@ function DocumentDetailPage() {
         </div>
       ) : null}
 
-      {v && v.values.length > 0 ? (
+      {/* The text is shown whenever the PDF was parsed, even if the LLM step failed. */}
+      {v && (v.values.length > 0 || v.parsedText) ? (
         <div className="detail-grid">
           <div className="values">
+            {v.values.length === 0 ? (
+              <p className="muted">No values for this version yet — the PDF was parsed, but extraction hasn't produced values.</p>
+            ) : null}
             {(Object.keys(SECTION_TITLE) as Section[]).map((s) =>
               grouped[s].length > 0 ? (
                 <ValueSection key={s} section={s} values={grouped[s]}>
