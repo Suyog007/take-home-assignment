@@ -1,4 +1,4 @@
-# M0: infrastructure only. migrate, api, worker and web services are added as they become real (M1+).
+# Host ports are uncommon (55432/56379) so a local Postgres/Redis on the default ports never shadows these.
 name: lomi-extraction
 
 services:
@@ -9,7 +9,7 @@ services:
       POSTGRES_PASSWORD: lomi
       POSTGRES_DB: lomi
     ports:
-      - "${POSTGRES_PORT:-5432}:5432"
+      - "${POSTGRES_PORT:-55432}:5432"
     volumes:
       - pgdata:/var/lib/postgresql/data
     healthcheck:
@@ -21,12 +21,30 @@ services:
   redis:
     image: redis:8-alpine
     ports:
-      - "${REDIS_PORT:-6379}:6379"
+      - "${REDIS_PORT:-56379}:6379"
     healthcheck:
       test: ["CMD", "redis-cli", "ping"]
       interval: 2s
       timeout: 3s
       retries: 30
+
+  # One-shot: apply migrations, then seed version 1 of the fixtures (idempotent).
+  # Everything else waits for it to exit successfully.
+  migrate:
+    build:
+      context: .
+      args:
+        PACKAGE: "@lomi/db"
+    environment:
+      DATABASE_URL: postgresql://lomi:lomi@postgres:5432/lomi
+      FIXTURES_DIR: /fixtures
+    volumes:
+      - ./fixtures:/fixtures:ro
+    command: ["sh", "-c", "node node_modules/prisma/build/index.js migrate deploy && node dist/seed-main.js"]
+    depends_on:
+      postgres:
+        condition: service_healthy
+    restart: "no"
 
 volumes:
   pgdata:
