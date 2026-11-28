@@ -114,7 +114,7 @@ Changing a decision requires the owner's sign-off; record the change and the rea
 ## 12. LLM
 
 - Provider interface; a fake provider for dev and tests.
-- Fireworks via the OpenAI SDK (`baseURL https://api.fireworks.ai/inference/v1`), model from `.env`.
+- Fireworks via the OpenAI SDK (`baseURL https://api.fireworks.ai/inference/v1`), model from `.env`; an empty `LLM_MODEL` falls back to `deepseek-v4p1-flash`, so `FIREWORKS_API_KEY` is the only required setting (QA M1).
 - JSON-schema structured output built from `expected-fields.json`, **flat per field**: `{raw_value, evidence, gap_reason}`, all nullable. The either/or rule (value + evidence, or gap_reason) is enforced in zod, not the JSON schema.
 - Temperature 0; zod re-validation (invalid → `failed`).
 - The LLM returns `raw_value` exactly as written; code normalizes dates/money/percent into `normalized_value`. **Both are stored.** Carry-over compares normalized; the UI shows normalized with raw visible.
@@ -192,7 +192,7 @@ documents 1─* document_versions 1─1 extractions 1─* llm_calls
   - value XOR gap: a value has raw + normalized + evidence + offsets and no gap reason; a gap has only a gap reason. Unverified evidence can't be stored by any code path.
   - unique `(version_id, field_name)`; `extracting` requires attempt token + lease; `failed` requires a stored error; `corrected` requires a value; `carried_over` requires its source review.
   - unique `(value_id, based_on_review_id) NULLS NOT DISTINCT` — backstop for the optimistic-concurrency 409, including two "first" reviews.
-- Postgres/Redis host ports 55432/56379 so a local install on the default ports can't shadow compose.
+- Postgres/Redis host ports 55432/56379 so a local install on the default ports can't shadow compose, published on **127.0.0.1 only** (dev password / no password must not reach the network — QA M3).
 
 ## 19. Core rules (M2)
 
@@ -270,10 +270,10 @@ upload ─► Postgres: extraction queued ─► (enqueue, fail-fast) ─► Red
 
 - **Vite + React + React Query + React Router**, plain CSS. Served by its **own nginx image** (~60 MB) on host port 8080; nginx proxies `/api/*` to the api container (same origin, no CORS; `client_max_body_size 12m` so the API's 413 is what users see). In dev, Vite proxies `/api` the same way.
 - **List** groups documents into *Needs attention* (failed, or anything left to review — pending gaps included: "1 to review (1 gap)"), *In progress* (queued/extracting), *Done*. Each row: status, current version (and "reviewing vN" when an older version is under review), progress bar, carried-over count, FAKE badge, Retry on failed, heartbeat-lost warning.
-- **Detail** defaults to the version under review (latest extracted). Sections in order: *Gaps* (first, so a pending gap is visible without scrolling — QA feedback), *Needs review* (changed-since-last-version first), *Carried over* (collapsed, still approvable/correctable), *Reviewed* (collapsed). Each card: value (raw shown only when it differs from the displayed value), verbatim quote, "show in text" highlighting the exact stored positions in the version's text (overlapping quotes handled), previous value + who reviewed it for changed values, latest review line.
+- **Detail** defaults to the version under review (latest extracted). On a read-only (older) version all sections start expanded (QA m6). Sections in order: *Gaps* (first, so a pending gap is visible without scrolling — QA feedback), *Needs review* (changed-since-last-version first), *Carried over* (collapsed, still approvable/correctable), *Reviewed* (collapsed). Each card: value (raw shown only when it differs from the displayed value), verbatim quote, "show in text" highlighting the exact stored positions in the version's text (overlapping quotes handled), previous value + who reviewed it for changed values, latest review line.
 - **Banners:** failed + Retry (current version only); "Extracting · attempt n of 3"; an older error shown as "previous attempt: …"; **"Worker heartbeat lost, recovering…"** once the lease has expired (computed by the API's clock: `heartbeatLost`); "vN is extracting — keep reviewing vM"; read-only notice on older versions; FAKE badge.
 - **Reviewer name** asked once (modal) and remembered in localStorage (wrapped in try/catch — private mode falls back to memory); changeable in the header.
-- **409s:** `stale_review` refetches the version and says "Someone else reviewed this just now (approved by ben)…"; `version_not_reviewable` says the version became read-only and switches to the reviewable one.
+- **409s:** `stale_review` refetches the version and shows a **page-level** notice "Someone else reviewed <field> just now (approved by ben)…"; `version_not_reviewable` says the version became read-only and switches to the reviewable one. Page-level because the reload usually moves the value to another (collapsed) section, which recreates its card — a message inside the card was lost (QA M2).
 - **Uploads:** new document (type, optional title, PDF) and new version; the version dialog warns when the current version is still queued/extracting that the upload supersedes it.
 - **Polling** every 2 s only while the list/document/version has something queued or extracting; otherwise refetch on focus and after actions.
 - API additions for the UI: `leaseExpiresAt` + `heartbeatLost` on extractions, `pendingGaps` in progress, `GET /documents/:id/versions` used by the switcher.
