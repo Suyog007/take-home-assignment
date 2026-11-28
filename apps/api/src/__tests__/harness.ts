@@ -104,3 +104,47 @@ export function uploadDocument(app: App, type: string, bytes: Buffer, fileName =
 export function uploadVersion(app: App, documentId: string, bytes: Buffer, fileName = "doc.v2.pdf") {
   return app.inject({ method: "POST", url: `/documents/${documentId}/versions`, ...multipart({}, [{ fileName, bytes }]) });
 }
+
+// ---- extracted-state fixtures (stand-in for the worker, which this package can't import)
+
+export type Field = { field: string; type: "string" | "date" | "money"; raw?: string; norm?: string; currency?: string; evidence?: string; gap?: string };
+
+export const V1_TEXT = "Invoice Number: INV-2025-0847\nIssue Date: 2025-09-14\nDue Date: 2025-10-14\nMERIDIAN OFFICE SUPPLIES LLC\nTotal Due: $5,230.29";
+
+/** Stand-in for the worker (M4): mark a version extracted with these values. */
+export async function markExtracted(db: Db, extractionId: string, fields: Field[], prevByField: Record<string, string> = {}, text = V1_TEXT) {
+  const extraction = await db.extraction.update({
+    where: { id: extractionId },
+    data: { status: "extracted", attempt: 1, provider: "fake", model: "fake-1", promptVersion: "extract-v1", finishedAt: new Date() },
+    select: { versionId: true },
+  });
+  await db.documentVersion.update({ where: { id: extraction.versionId }, data: { parsedText: text, parserName: "unpdf", parserVersion: "2.2.2" } });
+  const ids: Record<string, string> = {};
+  for (const f of fields) {
+    const start = f.evidence ? text.indexOf(f.evidence) : null;
+    const value = await db.extractedValue.create({
+      data: {
+        versionId: extraction.versionId,
+        extractionId,
+        fieldName: f.field,
+        fieldType: f.type,
+        ...(f.gap
+          ? { gapReason: f.gap }
+          : { rawValue: f.raw ?? null, normalizedValue: f.norm ?? null, currency: f.currency ?? null, evidence: f.evidence ?? null, evidenceStart: start, evidenceEnd: start !== null && f.evidence ? start + f.evidence.length : null }),
+        previousValueId: prevByField[f.field] ?? null,
+        carryOverResult: prevByField[f.field] ? "evidence_changed" : "no_previous",
+      },
+    });
+    ids[f.field] = value.id;
+  }
+  return ids;
+}
+
+export const INVOICE_FIELDS: Field[] = [
+  { field: "total_amount", type: "money", raw: "$5,230.29", norm: "5230.29", currency: "USD", evidence: "Total Due: $5,230.29" },
+  { field: "invoice_number", type: "string", raw: "INV-2025-0847", norm: "INV-2025-0847", evidence: "Invoice Number: INV-2025-0847" },
+  { field: "issue_date", type: "date", raw: "2025-09-14", norm: "2025-09-14", evidence: "Issue Date: 2025-09-14" },
+  { field: "due_date", type: "date", gap: "not found in document: no due date" },
+  { field: "vendor_name", type: "string", raw: "MERIDIAN OFFICE SUPPLIES LLC", norm: "MERIDIAN OFFICE SUPPLIES LLC", evidence: "MERIDIAN OFFICE SUPPLIES LLC" },
+];
+
