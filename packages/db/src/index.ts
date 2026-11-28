@@ -10,4 +10,4 @@ export {
 } from "./documents.js";
 export { seedFixtures, type SeedOutcome } from "./seed.js";
 export { LLM_CALL_HISTORY_ORDER } from "./llm-calls.js";
-export { retryCurrentExtraction, type RetryResult } from "./extractions.js";
+export { retryCurrentExtraction, retryNotConfiguredExtractions, type RetryResult } from "./extractions.js";
