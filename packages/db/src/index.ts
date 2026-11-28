@@ -1,7 +1,9 @@
 export * from "./generated/prisma/client.js";
 export { createDb, databaseUrlFromEnv, type Db } from "./client.js";
 export {
+  addDocumentVersion,
   createDocumentWithFirstVersion,
+  type AddVersionResult,
   sha256Hex,
   type CreatedDocument,
   type NewDocumentInput,
