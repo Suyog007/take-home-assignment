@@ -52,6 +52,21 @@ describe("ValueCard", () => {
     expect(screen.getByText(/from “\$6,126\.45”/)).toBeInTheDocument(); // raw differs → shown
   });
 
+  it("a corrected value shows the correction as the headline and the extraction as secondary", () => {
+    wrap(
+      card(
+        value("total_amount", {
+          fieldType: "money", rawValue: "$6,126.45", normalizedValue: "6126.45", currency: "USD", bucket: "corrected",
+          latestReview: review({ decision: "corrected", correctedValue: "6100.00", correctedCurrency: "USD", reviewer: "ana" }),
+        }),
+      ),
+    );
+    const headline = screen.getByText("6,100.00 USD");
+    expect(headline).toHaveClass("value-corrected");
+    expect(screen.getByText("extracted:").parentElement).toHaveClass("value-secondary");
+    expect(screen.getByText(/6,126\.45 USD/)).toBeInTheDocument();
+  });
+
   it("hides the raw value when it's the same as the shown value", () => {
     wrap(card(value("issue_date", { fieldType: "date", rawValue: "2025-09-14", normalizedValue: "2025-09-14" })));
     expect(screen.queryByText(/from “/)).toBeNull();

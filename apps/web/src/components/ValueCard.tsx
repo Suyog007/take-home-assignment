@@ -89,6 +89,7 @@ export function ValueCard({ value: v, documentId, versionNumber, readOnly, selec
   const raw = rawIfDifferent(v);
   const changed = isChanged(v);
   const carried = v.bucket === "carried_over";
+  const correction = v.latestReview?.decision === "corrected" ? v.latestReview : null;
 
   return (
     <article className={`card${selected ? " card-selected" : ""}${v.bucket === "pending" ? " card-pending" : ""}${carried ? " card-carried" : ""}`} aria-label={fieldLabel(v.fieldName)}>
@@ -103,11 +104,20 @@ export function ValueCard({ value: v, documentId, versionNumber, readOnly, selec
         </div>
       </header>
 
+      {/* The value that counts is the headline: a correction if there is one, else the extraction. */}
+      {correction ? (
+        <div className="value value-corrected" onClick={onSelect}>
+          {formatValue(v.fieldType, correction.correctedValue, correction.correctedCurrency)}
+          <span className="value-note">corrected by {correction.reviewer}</span>
+        </div>
+      ) : null}
+
       {v.isGap ? (
-        <p className="gap-reason">{v.gapReason}</p>
+        <p className={correction ? "gap-reason secondary" : "gap-reason"}>{v.gapReason}</p>
       ) : (
         <div className="card-body" onClick={onSelect}>
-          <div className="value">
+          <div className={correction ? "value value-secondary" : "value"}>
+            {correction ? <span className="muted">extracted: </span> : null}
             {formatValue(v.fieldType, v.normalizedValue, v.currency)}
             {raw ? <span className="raw"> from “{raw}”</span> : null}
           </div>
