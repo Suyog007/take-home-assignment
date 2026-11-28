@@ -56,12 +56,11 @@ Brief: `README.md`. Decisions (living record, feeds the final README): `docs/dec
 
 ## Commands
 
-Filled in as the scaffold lands (milestone M0). Intended:
-
 ```sh
 pnpm install
-pnpm turbo run build
-pnpm turbo run test
-pnpm turbo run lint
-docker compose up
+pnpm check                         # turbo: lint + typecheck + test + build, all packages
+pnpm turbo run test --filter @lomi/core
+docker compose up                  # M0: postgres + redis only; apps join as milestones land
 ```
+
+Toolchain pins: Node 22, pnpm 11, TypeScript 6.0.x (typescript-eslint doesn't support TS 7 yet). Respect pnpm's minimum release age — pin an older version rather than adding `minimumReleaseAgeExclude`.
