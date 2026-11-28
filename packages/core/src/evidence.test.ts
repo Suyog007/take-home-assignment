@@ -41,7 +41,10 @@ describe("verifyEvidence — line-wrapped quotes (lease)", () => {
 describe("verifyEvidence — hallucination defence", () => {
   it("rejects a plausible but invented passage", () => {
     const check = verifyEvidence(report, "Median household income in the submarket was $78,400", "$78,400");
-    expect(check).toMatchObject({ ok: false, reason: expect.stringMatching(/does not appear verbatim/) });
+    expect(check).toEqual({
+      ok: false,
+      reason: 'quoted "Median household income in the submarket was $78,400" not found in text',
+    });
   });
 
   it("rejects a near-miss paraphrase (no fuzzy matching)", () => {
@@ -52,7 +55,7 @@ describe("verifyEvidence — hallucination defence", () => {
 
   it("rejects a real quote when the value is not in it", () => {
     const check = verifyEvidence(invoiceV1, "Total Due: $5,230.29", "$4,815.00");
-    expect(check).toMatchObject({ ok: false, reason: expect.stringMatching(/does not appear in its evidence/) });
+    expect(check).toEqual({ ok: false, reason: 'value "$4,815.00" not found in quoted "Total Due: $5,230.29"' });
   });
 
   it("validates against the version being extracted, not another version", () => {
@@ -62,8 +65,14 @@ describe("verifyEvidence — hallucination defence", () => {
 
   it("rejects quotes too short to prove anything", () => {
     const check = verifyEvidence(report, "4.2%", "4.2%");
-    expect(check).toMatchObject({ ok: false, reason: expect.stringMatching(/too short/) });
+    expect(check).toMatchObject({ ok: false, reason: expect.stringMatching(/^quoted "4\.2%" is too short/) });
     expect("4.2%".length).toBeLessThan(MIN_EVIDENCE_LENGTH);
+  });
+
+  it("truncates very long claimed quotes in the reason", () => {
+    const check = verifyEvidence(report, `Invented ${"x".repeat(500)} $1`, "$1");
+    expect(check.ok).toBe(false);
+    if (!check.ok) expect(check.reason.length).toBeLessThan(260);
   });
 
   it("rejects empty evidence and empty values", () => {

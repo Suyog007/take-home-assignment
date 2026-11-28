@@ -72,7 +72,7 @@ describe("resolveFields never keeps a guess", () => {
     );
     expect(r.median_household_income).toMatchObject({
       kind: "gap",
-      gapReason: expect.stringMatching(/^evidence rejected: .*does not appear verbatim/),
+      gapReason: 'evidence rejected: quoted "Median household income in the submarket was $78,400" not found in text',
     });
     expect(r.median_household_income).not.toHaveProperty("evidence");
   });
@@ -92,7 +92,7 @@ describe("resolveFields never keeps a guess", () => {
         text,
       ),
     );
-    expect(r.average_rent_1br).toMatchObject({ kind: "gap", gapReason: expect.stringMatching(/does not appear in its evidence/) });
+    expect(r.average_rent_1br).toMatchObject({ kind: "gap", gapReason: expect.stringMatching(/^evidence rejected: value "\$2,540" not found in quoted "Average asking rent/) });
   });
 
   it("a verified value that can't be normalized becomes a gap", () => {

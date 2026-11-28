@@ -19,26 +19,32 @@ export type EvidenceCheck =
     }
   | { ok: false; reason: string };
 
+/** Quotes go into gap reasons so the reviewer sees what the model tried; keep them readable. */
+const MAX_QUOTED_IN_REASON = 200;
+function quoted(text: string): string {
+  return text.length > MAX_QUOTED_IN_REASON ? `"${text.slice(0, MAX_QUOTED_IN_REASON)}\u2026"` : `"${text}"`;
+}
+
 export function verifyEvidence(text: PreparedText, evidence: string, rawValue: string): EvidenceCheck {
   const quote = normalizeText(evidence);
-  if (quote.length === 0) return { ok: false, reason: "evidence is empty" };
+  if (quote.length === 0) return { ok: false, reason: "quoted evidence is empty" };
   if (quote.length < MIN_EVIDENCE_LENGTH) {
     return {
       ok: false,
-      reason: `evidence "${quote}" is too short to verify (${quote.length} chars, minimum ${MIN_EVIDENCE_LENGTH})`,
+      reason: `quoted ${quoted(quote)} is too short to verify (${quote.length} chars, minimum ${MIN_EVIDENCE_LENGTH})`,
     };
   }
 
   const value = normalizeText(rawValue);
   if (value.length === 0) return { ok: false, reason: "value is empty" };
   if (!quote.includes(value)) {
-    return { ok: false, reason: `value "${value}" does not appear in its evidence "${quote}"` };
+    return { ok: false, reason: `value ${quoted(value)} not found in quoted ${quoted(quote)}` };
   }
 
   const found = occurrences(text.normalized, quote);
   const first = found[0];
   if (first === undefined) {
-    return { ok: false, reason: `evidence "${quote}" does not appear verbatim in the document text` };
+    return { ok: false, reason: `quoted ${quoted(quote)} not found in text` };
   }
 
   const range = toSourceRange(text, first, first + quote.length);
