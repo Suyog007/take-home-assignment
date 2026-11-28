@@ -189,7 +189,8 @@ function DocumentDetailPage() {
             ) : null}
             {(Object.keys(SECTION_TITLE) as Section[]).map((s) =>
               grouped[s].length > 0 ? (
-                <ValueSection key={s} section={s} values={grouped[s]}>
+                // Keyed by version so each version starts with its own default open/closed state.
+                <ValueSection key={`${v.versionNumber}-${s}`} section={s} values={grouped[s]} readOnly={readOnly}>
                   {(value) => (
                     <ValueCard
                       key={value.id}
@@ -222,8 +223,14 @@ function DocumentDetailPage() {
   );
 }
 
-function ValueSection(props: { section: Section; values: ValueWithHistoryDto[]; children: (v: ValueWithHistoryDto) => React.ReactNode }) {
-  const [collapsed, setCollapsed] = useState(COLLAPSED_BY_DEFAULT[props.section]);
+function ValueSection(props: {
+  section: Section;
+  values: ValueWithHistoryDto[];
+  readOnly: boolean;
+  children: (v: ValueWithHistoryDto) => React.ReactNode;
+}) {
+  // On a read-only version there's nothing to act on, so nothing is hidden.
+  const [collapsed, setCollapsed] = useState(!props.readOnly && COLLAPSED_BY_DEFAULT[props.section]);
   return (
     <section className={`value-section section-${props.section}`}>
       <h2>
