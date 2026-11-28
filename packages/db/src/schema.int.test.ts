@@ -71,6 +71,38 @@ describe("database invariants", () => {
     await expect(db.review.create({ data: { ...first, reviewer: "b" } })).rejects.toThrow();
   });
 
+  it("allows approving a gap (confirmed, not in the document) and correcting one", async () => {
+    const ctx = await seededValueContext();
+    const gap = await db.extractedValue.create({
+      data: { ...ctx, fieldName: "median_household_income", fieldType: "money", gapReason: "not in document" },
+    });
+    const approval = await db.review.create({
+      data: { valueId: gap.id, decision: "approved", reviewer: "a", note: "confirmed, not in the document" },
+    });
+    await expect(
+      db.review.create({
+        data: {
+          valueId: gap.id,
+          decision: "corrected",
+          correctedValue: "85000.00",
+          correctedCurrency: "USD",
+          reviewer: "b",
+          basedOnReviewId: approval.id,
+        },
+      }),
+    ).resolves.toBeDefined();
+  });
+
+  it("rejects a correction without a value", async () => {
+    const ctx = await seededValueContext();
+    const gap = await db.extractedValue.create({
+      data: { ...ctx, fieldName: "due_date", fieldType: "date", gapReason: "not found" },
+    });
+    await expect(
+      db.review.create({ data: { valueId: gap.id, decision: "corrected", reviewer: "a" } }),
+    ).rejects.toThrow(/reviews_corrected_has_value/);
+  });
+
   it("rejects an extracting row without an owner or lease", async () => {
     const { extractionId } = await seededValueContext();
     await expect(
