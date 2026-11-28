@@ -156,6 +156,10 @@ export function buildApp(deps: AppDeps) {
     const value = await deps.db.extractedValue.findUnique({ where: { id }, select: { fieldType: true, currency: true } });
     if (!value) throw notFound(`value ${id}`);
 
+    if (body.correctedCurrency && value.fieldType !== "money") {
+      throw new HttpError(400, "invalid_correction", `correctedCurrency only applies to money fields (this is a ${value.fieldType} field)`);
+    }
+
     let correctedValue: string | null = null;
     let correctedCurrency: string | null = null;
     if (body.decision === "corrected") {

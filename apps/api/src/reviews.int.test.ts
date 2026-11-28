@@ -84,6 +84,14 @@ describe("POST /values/:id/review — correct", () => {
     expect(conflict.statusCode).toBe(400);
   });
 
+  it("correctedCurrency on a non-money field is a 400, not silently dropped", async () => {
+    const { ids } = await extractedInvoice();
+    const res = await review(ids.invoice_number, { decision: "corrected", correctedValue: "INV-2025-0848", correctedCurrency: "USD" });
+    expect(res.statusCode).toBe(400);
+    expect(res.json()).toMatchObject({ error: { code: "invalid_correction", message: expect.stringMatching(/only applies to money fields/) } });
+    expect(await h.db.review.count()).toBe(0);
+  });
+
   it("a gap can be corrected by filling in a value", async () => {
     const { ids } = await extractedInvoice();
     const res = await review(ids.due_date, { decision: "corrected", correctedValue: "2025-10-14", note: "from the email" });
