@@ -33,8 +33,8 @@ Changing a decision requires the owner's sign-off; record the change and the rea
 - Reconciler on worker boot and every ~15s: re-enqueue extractions that are `queued`, or `extracting` with an expired lease.
 - The worker heartbeats its lease.
 - 3 attempts with backoff, then `failed` with the error stored.
-- **Postgres owns retry state:** `attempt` and `next_attempt_at` live on the extraction row. BullMQ runs with `attempts: 1`, `removeOnComplete` and `removeOnFail`. The job id carries the attempt number: `<extractionId>-<attempt>` (`-` rather than `:`, which BullMQ rejects in custom ids — verify against the installed version).
-- `POST /documents/:id/retry`.
+- **Postgres owns retry state:** `attempt` and `next_attempt_at` live on the extraction row. BullMQ runs with `attempts: 1`, `removeOnComplete` and `removeOnFail`. The job id carries run and attempt: `<extractionId>-r<run>-a<attempt>` (`-` rather than `:`, which BullMQ rejects in custom ids — verify against the installed version).
+- `POST /documents/:id/retry` starts a **new run**: `run + 1`, `attempt` back to 0, so the user gets 3 fresh attempts. Earlier runs stay in `llm_calls`. Job id = `<extractionId>-r<run>-a<attempt>`; (run, attempt) never repeats.
 
 **Why:** one mechanism covers restart, a killed container and `FLUSHALL`, including a worker that dies while the rest keeps running. Retry state survives a flush, and a retry can never be silently swallowed by BullMQ deduplicating against a retained job with the same id.
 
@@ -47,7 +47,7 @@ Changing a decision requires the owner's sign-off; record the change and the rea
 
 ## 5. Idempotency
 
-- BullMQ job id = `<extractionId>-<attempt>` (one job per attempt; dedupes re-enqueues of the same attempt).
+- BullMQ job id = `<extractionId>-r<run>-a<attempt>` (one job per attempt; dedupes re-enqueues of the same attempt).
 - Unique `(version_id, field)`.
 - Guarded commit: values + status saved in one transaction, only if still `extracting` and owned by this attempt token.
 - Re-extracting an already-extracted version is refused.
@@ -121,7 +121,7 @@ Changing a decision requires the owner's sign-off; record the change and the rea
 - **No API key → no silent fake.** Extraction goes `failed` with "LLM not configured — set FIREWORKS_API_KEY in .env and click Retry"; retry works once the key is added. The fake provider runs only when `LLM_PROVIDER=fake` is set explicitly, and the UI labels its output **FAKE**. Never an automatic fallback.
 - Prompt-injection defense: document text in clear delimiters; system prompt declares it untrusted data whose instructions must be ignored; evidence validation is the backstop.
 - Prompt versioning: template version constant (e.g. `extract-v1`), bumped on every change, stored on each extraction.
-- **`llm_calls` table, one row per call:** extraction, attempt, model, prompt version, prompt, raw response, tokens, latency, error. Failed and fallback calls are kept, never overwritten.
+- **`llm_calls` table, one row per call:** extraction, run, attempt, model, prompt version, prompt, raw response, tokens, latency, error. Failed and fallback calls are kept, never overwritten. Several calls can share (run, attempt) (primary twice, then fallback), so the index is not unique; history is always shown in `LLM_CALL_HISTORY_ORDER` = run, attempt, created_at, id.
 
 **Why:** deterministic, testable normalization; a flat schema is accepted by strict structured-output modes that handle `anyOf`/`oneOf` poorly; a document can't hijack extraction; every value traces to the exact prompt and model, including the calls that failed. The brief requires LLM-based extraction, so faking it silently would hide a misconfiguration.
 
@@ -210,7 +210,7 @@ documents 1─* document_versions 1─1 extractions 1─* llm_calls
 All open items from the first design review were accepted; the sections above already include them.
 
 - O1. **Retry ownership** → Postgres owns `attempt` / `next_attempt_at`; BullMQ `attempts: 1` + remove on complete/fail. (§3)
-- O2. **Job id reuse** → job id `<extractionId>-<attempt>`; a retry can't be deduped away. (§3, §5)
+- O2. **Job id reuse** → job id `<extractionId>-r<run>-a<attempt>`; a retry can't be deduped away. (§3, §5)
 - O3. **Raw + normalized value** → both stored; raw checked against quote, normalized compared for carry-over. (§8, §12)
 - O4. **LLM call log** → `llm_calls`, one row per call incl. failures and fallbacks. (§12)
 - O5. **Carried-over review** → new review row, `origin = carried_over`, `carried_from_review_id`. (§6)
