@@ -67,7 +67,7 @@ describe("POST /documents", () => {
     expect(await h.db.document.findUnique({ where: { id: documentId }, select: { title: true } })).toEqual({ title: "Harbor St lease" });
   });
 
-  describe("validation (400, nothing stored)", () => {
+  describe("validation (nothing stored)", () => {
     const cases: [string, () => ReturnType<typeof multipart>, string][] = [
       ["unknown type", () => multipart({ type: "receipt" }, [{ fileName: "a.pdf", bytes: fixturePdf("invoice-001.pdf") }]), "unknown_document_type"],
       ["missing type", () => multipart({}, [{ fileName: "a.pdf", bytes: fixturePdf("invoice-001.pdf") }]), "unknown_document_type"],
@@ -98,11 +98,11 @@ describe("POST /documents", () => {
       expect(res.json()).toMatchObject({ error: { code: "invalid_upload" } });
     });
 
-    it("file over the size limit", async () => {
+    it("file over the size limit → 413 (not 400)", async () => {
       const small = await createHarness({ maxUploadBytes: 1024 });
       try {
         const res = await uploadDocument(small.app, "invoice", fixturePdf("invoice-001.pdf")); // ~1.6 KB
-        expect(res.statusCode).toBe(400);
+        expect(res.statusCode).toBe(413);
         expect(res.json()).toMatchObject({ error: { code: "file_too_large" } });
         expect(await small.db.document.count()).toBe(0);
       } finally {

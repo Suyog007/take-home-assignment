@@ -107,7 +107,7 @@ Changing a decision requires the owner's sign-off; record the change and the rea
 - PDF bytes in Postgres (`bytea`).
 - Parse in the worker with **unpdf** (pdf.js); gives clean single-spaced lines on the fixtures.
 - Store each version's text plus parser name/version.
-- Upload validation: PDF only, ≤10 MB, known type → otherwise 400. No extractable text → `failed`.
+- Upload validation: PDF only, ≤10 MB, known type → otherwise 400 (oversize → 413, see §20). No extractable text → `failed`.
 
 **Why:** everything in one transactional store; upload stays instant; failures are states; version N always validates against its own text.
 
@@ -210,7 +210,7 @@ documents 1─* document_versions 1─1 extractions 1─* llm_calls
 - **Uploads → 202 Accepted** with `Location` (`/documents/:id` or `/documents/:id/versions/:n`) and `{documentId, versionId, versionNumber, extractionId, status: "queued", queue: "enqueued" | "deferred", supersededExtractions}`. `deferred` = Redis was unavailable; the row is `queued` and the reconciler enqueues it.
 - **Fail-fast producer:** ioredis with the offline queue disabled and `maxRetriesPerRequest: 1`, plus a 500 ms cap on `queue.add`. The BullMQ `Queue` is created only after the connection's first `ready` — created earlier, its one-time initialization fails against the unconnected client and every later add fails too (found in testing).
 - **BullMQ 6** (current major, stable since July 2026; uses `skipWaitingForReady`, which exists for exactly this HTTP-producer case). Confirmed it rejects `:` in custom job ids. `msgpackr-extract` native build denied; the pure-JS path is used.
-- **Validation:** PDF detected by magic bytes (`%PDF-`), not the client's Content-Type; exactly one file named `file`; known `type`; ≤10 MB. All → 400 with `{error: {code, message}}` (codes: `invalid_upload`, `not_a_pdf`, `unknown_document_type`, `file_too_large`).
+- **Validation:** PDF detected by magic bytes (`%PDF-`), not the client's Content-Type; exactly one file named `file`; known `type`; ≤10 MB. Over the size limit → **413** `file_too_large` (the standard status for an oversized payload); every other validation failure → 400 (`invalid_upload`, `not_a_pdf`, `unknown_document_type`). Body is always `{error: {code, message}}`.
 - **New version:** under `SELECT … FOR UPDATE` on the document row; same SHA-256 as the *current* version → 409 `duplicate_version` (re-uploading an older version's file is a legitimate new version); still-`queued` older extractions → `superseded`; `extracting` ones left alone; finished ones never touched.
 - **Read endpoints:** `GET /documents`, `GET /documents/:id`, `GET /documents/:id/progress`, `GET /documents/:id/versions`, `GET /documents/:id/versions/:n`, `GET /health`. Explicit Prisma `select` everywhere — lists never load PDF bytes or parsed text.
 - **`GET /documents/:id`**: `status` = current version's extraction status; `values` = the current version's values (empty until extracted); `reviewableVersionNumber` + `progress` point at the latest *extracted* version, so while v2 extracts the UI keeps showing v1 for review.

@@ -26,7 +26,7 @@ export async function readPdfUpload(request: FastifyRequest): Promise<Upload> {
     if (part.type === "file") {
       if (file) throw new HttpError(400, "invalid_upload", "exactly one file is allowed");
       if (part.fieldname !== "file") throw new HttpError(400, "invalid_upload", "the file field must be named `file`");
-      // Throws FST_REQ_FILE_TOO_LARGE past the configured limit (mapped to 400).
+      // Throws FST_REQ_FILE_TOO_LARGE past the configured limit (mapped to 413).
       file = { fileName: part.filename || "document.pdf", bytes: await part.toBuffer() };
     } else if (typeof part.value === "string") {
       fields[part.fieldname] = part.value;

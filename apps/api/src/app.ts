@@ -39,7 +39,7 @@ export function buildApp(deps: AppDeps) {
     const { code } = err;
     if (code === "FST_REQ_FILE_TOO_LARGE") {
       const mb = (deps.maxUploadBytes / (1024 * 1024)).toFixed(1);
-      return reply.status(400).send(new HttpError(400, "file_too_large", `the file exceeds ${mb} MB`).toBody());
+      return reply.status(413).send(new HttpError(413, "file_too_large", `the file exceeds ${mb} MB`).toBody());
     }
     if (code.startsWith("FST_") && err.statusCode === 400) {
       return reply.status(400).send(new HttpError(400, "invalid_request", err.message).toBody());
