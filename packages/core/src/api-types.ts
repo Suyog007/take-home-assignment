@@ -129,3 +129,13 @@ export interface UploadAcceptedDto {
   queue: "enqueued" | "deferred";
   supersededExtractions: number;
 }
+
+export interface RetryAcceptedDto {
+  documentId: string;
+  versionNumber: number;
+  extractionId: string;
+  /** The new run; attempts restart at 1. */
+  run: number;
+  status: "queued";
+  queue: "enqueued" | "deferred";
+}

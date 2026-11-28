@@ -1,11 +1,11 @@
 import multipart from "@fastify/multipart";
-import { isDocumentType, type ExtractionJob, type UploadAcceptedDto } from "@lomi/core";
-import { addDocumentVersion, createDocumentWithFirstVersion, type Db } from "@lomi/db";
+import { isDocumentType, type ExtractionJob, type RetryAcceptedDto, type UploadAcceptedDto } from "@lomi/core";
+import { addDocumentVersion, createDocumentWithFirstVersion, retryCurrentExtraction, type Db } from "@lomi/db";
 import Fastify, { type FastifyError } from "fastify";
 import type { Logger } from "pino";
 import { z } from "zod";
 import { HttpError } from "./http-error.js";
-import type { ExtractionEnqueuer } from "./queue.js";
+import type { ExtractionEnqueuer } from "@lomi/queue";
 import { getDocument, getProgress, getVersion, listDocuments, listVersions } from "./read-models.js";
 import { readPdfUpload } from "./uploads.js";
 
@@ -98,6 +98,23 @@ export function buildApp(deps: AppDeps) {
 
     const body: UploadAcceptedDto = { ...created, status: "queued", queue };
     return reply.status(202).header("location", `/documents/${id}/versions/${created.versionNumber}`).send(body);
+  });
+
+  /** Retry a failed extraction of the current version: a new run with fresh attempts. */
+  app.post("/documents/:id/retry", async (request, reply) => {
+    const { id } = parse(documentParams, request.params);
+    const result = await retryCurrentExtraction(deps.db, id);
+    if (result.status === "document_not_found") throw notFound(`document ${id}`);
+    if (result.status === "not_retryable") {
+      throw new HttpError(409, "not_retryable", `only a failed extraction can be retried (version ${result.versionNumber} is ${result.extractionStatus})`, {
+        versionNumber: result.versionNumber,
+        extractionStatus: result.extractionStatus,
+      });
+    }
+    request.log.info({ ...result }, "extraction retry requested");
+    const queue = await enqueueAfterCommit({ extractionId: result.extractionId, run: result.run, attempt: 1 });
+    const body: RetryAcceptedDto = { ...result, status: "queued", queue };
+    return reply.status(202).header("location", `/documents/${id}`).send(body);
   });
 
   app.get("/documents", async () => listDocuments(deps.db));
