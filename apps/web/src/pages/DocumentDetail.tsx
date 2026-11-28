@@ -12,9 +12,10 @@ import { ValueCard } from "../components/ValueCard.js";
 import { timeAgo } from "../format.js";
 import { isActive, sections, type Section } from "../logic.js";
 
+// Display order: gaps first — they're short and easy to miss below a list of values.
 const SECTION_TITLE: Record<Section, string> = {
-  needsReview: "Needs review",
   gaps: "Gaps — not found in the document",
+  needsReview: "Needs review",
   carriedOver: "Carried over (evidence unchanged)",
   reviewed: "Reviewed",
 };
