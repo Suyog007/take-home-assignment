@@ -10,6 +10,7 @@ Brief: `README.md`. Decisions (living record, feeds the final README): `docs/dec
 - **A gap is never a guess.** Missing field → gap with a reason.
 - **Failure is a state.** Every error path ends in a persisted status (`failed` + stored error), never only a log line or a thrown exception.
 - **Extracted values are immutable.** Reviews are append-only. Old versions are never deleted or mutated.
+- **Every state change on an extraction is conditional on status + attempt token.** A worker that lost its lease must be unable to change anything.
 - **Uploads never wait for the LLM or for Redis.** Upload endpoints return 202; the API's Redis connection fails fast.
 - **Never fake extraction silently.** No API key → visible `failed` with an actionable message. Fake provider only with `LLM_PROVIDER=fake`, labelled FAKE in the UI.
 - **Don't change a decision in `docs/decisions.md` without asking the user first.** Don't silently add features or cut scope either; propose, then wait.
@@ -61,7 +62,8 @@ pnpm install
 pnpm check                         # turbo: generate + lint + typecheck + test + build
 pnpm test:integration              # needs `docker compose up -d postgres redis`; uses a throwaway lomi_test DB
 pnpm turbo run test --filter @lomi/core
-docker compose up                  # postgres + redis → migrate (migrations + seed); apps join as milestones land
+docker compose up --build          # postgres + redis → migrate (migrations + seed) → api, worker
+LLM_PROVIDER=fake FAKE_LLM_DELAY_MS=15000 docker compose up -d worker   # fake LLM, slow mode
 ```
 
 - Host ports: Postgres **55432**, Redis **56379** (uncommon on purpose; a local Postgres on 5432 would otherwise shadow compose).

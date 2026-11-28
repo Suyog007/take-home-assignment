@@ -217,6 +217,33 @@ documents 1─* document_versions 1─1 extractions 1─* llm_calls
 - **Progress** is for the reviewable version (`versionNumber` in the response; `null` + zeros before anything is extracted).
 - **Integration tests** use per-package databases (`lomi_test`, `lomi_api_test`) and Redis db 15, derived from `TEST_DATABASE_URL` / `TEST_REDIS_URL`, so packages run in parallel.
 
+## 21. Worker (M4)
+
+```
+upload ─► Postgres: extraction queued ─► (enqueue, fail-fast) ─► Redis job <id>-r<run>-a<n>
+                     ▲                                               │
+       reconciler ───┤ boot + every 15s:                             ▼
+                     │  extracting + lease expired → queued/failed   worker: claim (queued→extracting,
+                     │  queued + due → enqueue (dedupes)               token, lease) ─ heartbeat
+                     │                                                 parse (once per version)
+                     │                                                 LLM call → llm_calls row
+                     │                                                 JSON + zod → evidence → normalize
+                     └──── failure: queued + next_attempt_at (backoff) commit: doc row lock, owned?, values
+                                    or failed + error                  + carry-over + status (1 txn)
+```
+
+- **Claim** is a conditional update: `status = queued AND run = R AND attempt = n-1 AND next_attempt_at <= now`. Anything else (duplicate delivery, old run/attempt, superseded, not yet due) is dropped. A new token and a lease are set on claim.
+- **Lease 90 s > LLM timeout 60 s**, heartbeat every 10 s (config refuses lease ≤ timeout or heartbeat > lease/3). A heartbeat that finds the row no longer ours aborts the attempt.
+- **Commit** takes the document row lock (same as uploads, retries and — M6 — reviews), checks ownership (status + token) and writes values, carried-over review rows and `extracted` in one transaction. Carry-over base = latest *extracted* version with a lower number.
+- **Retry policy:** provider errors and invalid responses retry with backoff (5 s, 10 s); parse errors, PDFs with no text and "LLM not configured" fail at once (retrying the same input can't help — the user's Retry starts a new run). Unexpected errors retry.
+- **Reconciler** is the one recovery path for restart, kill and FLUSHALL: expired leases → `queued` (or `failed` on the last attempt) with "the worker stopped responding (lease expired)"; due `queued` rows → enqueue. Respects `next_attempt_at`; never touches superseded/extracted/failed. Works off Postgres even with Redis down.
+- **Graceful shutdown (SIGTERM):** stop taking jobs; running attempts get `SHUTDOWN_GRACE_MS` (20 s) to finish; past that they are released (`queued`, "interrupted: the worker shut down…", next attempt enqueued). An interrupted attempt counts — (run, attempt) never repeats — so an interruption on the last attempt ends `failed` (retryable). Compose `stop_grace_period: 30s` > 20 s so Docker never SIGKILLs a clean shutdown.
+- **No API key** → `failed` immediately with "LLM not configured: set FIREWORKS_API_KEY in .env, restart the worker (docker compose up -d worker), then click Retry". (Restart added to the message: env changes only reach a running container when it's recreated.)
+- **Fake provider** (`LLM_PROVIDER=fake`, labelled FAKE): label-based extraction that behaves like a careful model on the fixtures; `FAKE_LLM_DELAY_MS` slow mode; `FAKE_LLM_MODE` = `provider_error` | `invalid_json` | `hallucinate` to exercise failure paths.
+- **Parser snapshot check:** a worker test parses the four fixture PDFs with the pinned unpdf and asserts the text equals core's test snapshots byte for byte, and that the installed version equals the stored `parser_version`.
+- **`packages/queue`** (added): the fail-fast BullMQ producer, shared by api (uploads, retry) and worker (backoff, reconciler). The worker can't import from `apps/api`, and duplicating the fail-fast logic would let the two drift.
+- **Prompt builder** lives in core (pure, versioned `extract-v1`), pulled forward from M5 so the fake and real providers share one prompt.
+
 ## Design review amendments (2026-11-28)
 
 All open items from the first design review were accepted; the sections above already include them.
