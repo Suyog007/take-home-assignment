@@ -1,12 +1,19 @@
 import multipart from "@fastify/multipart";
-import { isDocumentType, type ExtractionJob, type RetryAcceptedDto, type UploadAcceptedDto } from "@lomi/core";
-import { addDocumentVersion, createDocumentWithFirstVersion, retryCurrentExtraction, type Db } from "@lomi/db";
+import {
+  isDocumentType,
+  normalizeValue,
+  type ExtractionJob,
+  type ReviewAcceptedDto,
+  type RetryAcceptedDto,
+  type UploadAcceptedDto,
+} from "@lomi/core";
+import { addDocumentVersion, createDocumentWithFirstVersion, createReview, retryCurrentExtraction, type Db } from "@lomi/db";
 import Fastify, { type FastifyError } from "fastify";
 import type { Logger } from "pino";
 import { z } from "zod";
 import { HttpError } from "./http-error.js";
 import type { ExtractionEnqueuer } from "@lomi/queue";
-import { getDocument, getProgress, getVersion, listDocuments, listVersions } from "./read-models.js";
+import { getDocument, getProgress, getValue, getVersion, listDocuments, listVersions } from "./read-models.js";
 import { readPdfUpload } from "./uploads.js";
 
 export interface AppDeps {
@@ -18,6 +25,27 @@ export interface AppDeps {
 
 const documentParams = z.object({ id: z.string().min(1).max(200) });
 const versionParams = documentParams.extend({ n: z.coerce.number().int().min(1) });
+const valueParams = z.object({ id: z.uuid() });
+
+const reviewBody = z
+  .object({
+    decision: z.enum(["approved", "corrected"]),
+    reviewer: z.string().trim().min(1, "reviewer is required").max(100),
+    note: z.string().trim().max(2_000).nullish(),
+    correctedValue: z.string().trim().max(500).nullish(),
+    correctedCurrency: z.string().regex(/^[A-Z]{3}$/, "a 3-letter ISO code, e.g. USD").nullish(),
+    // Required (null allowed): the client must say which review it was looking at.
+    basedOnReviewId: z.uuid().nullable(),
+  })
+  .strict()
+  .superRefine((b, ctx) => {
+    if (b.decision === "corrected" && !b.correctedValue) {
+      ctx.addIssue({ code: "custom", path: ["correctedValue"], message: "a correction needs a value" });
+    }
+    if (b.decision === "approved" && (b.correctedValue || b.correctedCurrency)) {
+      ctx.addIssue({ code: "custom", path: ["correctedValue"], message: "an approval has no corrected value (approve as-is, or correct)" });
+    }
+  });
 
 function parse<T>(schema: z.ZodType<T>, value: unknown): T {
   const result = schema.safeParse(value);
@@ -115,6 +143,63 @@ export function buildApp(deps: AppDeps) {
     const queue = await enqueueAfterCommit({ extractionId: result.extractionId, run: result.run, attempt: 1 });
     const body: RetryAcceptedDto = { ...result, status: "queued", queue };
     return reply.status(202).header("location", `/documents/${id}`).send(body);
+  });
+
+  /**
+   * Approve a value as-is (also how a gap is confirmed: "not in the document"),
+   * or correct it. Corrections are annotations: the extracted value never changes.
+   */
+  app.post("/values/:id/review", async (request, reply) => {
+    const { id } = parse(valueParams, request.params);
+    const body = parse(reviewBody, request.body);
+
+    const value = await deps.db.extractedValue.findUnique({ where: { id }, select: { fieldType: true, currency: true } });
+    if (!value) throw notFound(`value ${id}`);
+
+    let correctedValue: string | null = null;
+    let correctedCurrency: string | null = null;
+    if (body.decision === "corrected") {
+      const normalized = normalizeValue(value.fieldType, body.correctedValue ?? "");
+      if (!normalized.ok) throw new HttpError(400, "invalid_correction", `corrected ${value.fieldType}: ${normalized.reason}`);
+      if (value.fieldType === "money") {
+        if (normalized.currency && body.correctedCurrency && normalized.currency !== body.correctedCurrency) {
+          throw new HttpError(400, "invalid_correction", `currency ${body.correctedCurrency} conflicts with the value's ${normalized.currency}`);
+        }
+        correctedCurrency = normalized.currency ?? body.correctedCurrency ?? value.currency;
+      }
+      correctedValue = normalized.value;
+    }
+
+    const result = await createReview(deps.db, {
+      valueId: id,
+      decision: body.decision,
+      correctedValue,
+      correctedCurrency,
+      note: body.note || null,
+      reviewer: body.reviewer,
+      basedOnReviewId: body.basedOnReviewId,
+    });
+    if (result.status === "value_not_found") throw notFound(`value ${id}`);
+    if (result.status === "version_not_reviewable") {
+      throw new HttpError(
+        409,
+        "version_not_reviewable",
+        `version ${result.versionNumber} is read-only; only the latest extracted version${result.reviewableVersionNumber ? ` (v${result.reviewableVersionNumber})` : ""} can be reviewed`,
+        { versionNumber: result.versionNumber, reviewableVersionNumber: result.reviewableVersionNumber },
+      );
+    }
+    if (result.status === "stale") {
+      throw new HttpError(409, "stale_review", "this value was reviewed after you loaded it; reload and review again", {
+        latestReviewId: result.latestReviewId,
+      });
+    }
+
+    request.log.info({ valueId: id, reviewId: result.reviewId, decision: body.decision, documentId: result.documentId }, "value reviewed");
+    const [updated, progress] = await Promise.all([getValue(deps.db, id), getProgress(deps.db, result.documentId)]);
+    if (!updated || !progress) throw new Error(`value ${id} vanished after review`);
+    if (!updated.latestReview) throw new Error(`review ${result.reviewId} not visible`);
+    const response: ReviewAcceptedDto = { review: updated.latestReview, value: updated, progress };
+    return reply.status(201).send(response);
   });
 
   app.get("/documents", async () => listDocuments(deps.db));

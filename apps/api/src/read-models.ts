@@ -266,3 +266,8 @@ export async function getVersion(db: Db, documentId: string, versionNumber: numb
     values: inFieldOrder(doc.type, values.get(summary.id) ?? []),
   };
 }
+
+export async function getValue(db: Db, valueId: string): Promise<ValueDto | null> {
+  const row = await db.extractedValue.findUnique({ where: { id: valueId }, select: valueSelect });
+  return row ? withoutHistory(toValue(row)) : null;
+}

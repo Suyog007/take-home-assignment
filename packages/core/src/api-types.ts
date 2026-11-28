@@ -139,3 +139,21 @@ export interface RetryAcceptedDto {
   status: "queued";
   queue: "enqueued" | "deferred";
 }
+
+/** Body of POST /values/:id/review. */
+export interface ReviewRequestDto {
+  decision: ReviewDecision;
+  reviewer: string;
+  note?: string | null;
+  /** Required when decision = "corrected"; normalized like extracted values (e.g. "$5,300" → "5300.00"). */
+  correctedValue?: string | null;
+  correctedCurrency?: string | null;
+  /** The latest review id you saw on this value (null if none). A stale id → 409. */
+  basedOnReviewId: string | null;
+}
+
+export interface ReviewAcceptedDto {
+  review: ReviewDto;
+  value: ValueDto;
+  progress: ProgressDto;
+}
