@@ -8,11 +8,18 @@
     "build": "tsc -p tsconfig.build.json",
     "typecheck": "tsc -p tsconfig.json --noEmit",
     "lint": "eslint .",
-    "test": "vitest run"
+    "test": "vitest run --exclude 'src/**/*.int.test.ts'",
+    "test:integration": "vitest run --config vitest.integration.config.ts"
   },
   "dependencies": {
     "@lomi/core": "workspace:*",
-    "@lomi/db": "workspace:*"
+    "@lomi/db": "workspace:*",
+    "@lomi/queue": "workspace:*",
+    "bullmq": "6.7.10",
+    "ioredis": "6.1.0",
+    "pino": "10.4.0",
+    "unpdf": "2.2.2",
+    "zod": "4.6.7"
   },
   "devDependencies": {
     "@lomi/config": "workspace:*",
