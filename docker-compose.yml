@@ -31,15 +31,16 @@ services:
   # One-shot: apply migrations, then seed version 1 of the fixtures (idempotent).
   # Everything else waits for it to exit successfully.
   migrate:
+    # Builds the one shared image; api and worker run the same image.
     build:
       context: .
-      args:
-        PACKAGE: "@lomi/db"
+    image: lomi-extraction-app
     environment:
       DATABASE_URL: postgresql://lomi:lomi@postgres:5432/lomi
       FIXTURES_DIR: /fixtures
     volumes:
       - ./fixtures:/fixtures:ro
+    working_dir: /app/packages/db
     command: ["sh", "-c", "node node_modules/prisma/build/index.js migrate deploy && node dist/seed-main.js"]
     depends_on:
       postgres:
@@ -47,17 +48,15 @@ services:
     restart: "no"
 
   api:
-    build:
-      context: .
-      args:
-        PACKAGE: "@lomi/api"
+    image: lomi-extraction-app
+    pull_policy: never
     environment:
       DATABASE_URL: postgresql://lomi:lomi@postgres:5432/lomi
       REDIS_URL: redis://redis:6379
       PORT: "3000"
     ports:
       - "${API_PORT:-3000}:3000"
-    command: ["node", "dist/main.js"]
+    command: ["node", "apps/api/dist/main.js"]
     depends_on:
       migrate:
         condition: service_completed_successfully
@@ -72,10 +71,8 @@ services:
     restart: unless-stopped
 
   worker:
-    build:
-      context: .
-      args:
-        PACKAGE: "@lomi/worker"
+    image: lomi-extraction-app
+    pull_policy: never
     environment:
       DATABASE_URL: postgresql://lomi:lomi@postgres:5432/lomi
       REDIS_URL: redis://redis:6379
@@ -91,7 +88,7 @@ services:
       LLM_TIMEOUT_MS: ${LLM_TIMEOUT_MS:-60000}
       LEASE_MS: ${LEASE_MS:-90000}
       SHUTDOWN_GRACE_MS: "20000"
-    command: ["node", "dist/main.js"]
+    command: ["node", "apps/worker/dist/main.js"]
     depends_on:
       migrate:
         condition: service_completed_successfully
