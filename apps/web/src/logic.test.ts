@@ -15,6 +15,18 @@ describe("document list grouping", () => {
     expect(groups.done.map((d) => d.id)).toEqual(["done"]);
   });
 
+  it("failed documents come first under needs attention, then the rest newest first", () => {
+    const at = (iso: string) => ({ updatedAt: `2026-11-28T${iso}:00.000Z` });
+    const empty = progress({ versionNumber: null, total: 0, approved: 0 });
+    const groups = groupDocuments([
+      doc("review-new", { ...at("12:00"), progress: progress({ pending: 1, approved: 4 }) }),
+      doc("failed-old", { ...at("09:00"), status: "failed", progress: empty }),
+      doc("review-old", { ...at("10:00"), progress: progress({ pending: 2, approved: 3 }) }),
+      doc("failed-new", { ...at("11:00"), status: "failed", progress: empty }),
+    ]);
+    expect(groups.attention.map((d) => d.id)).toEqual(["failed-new", "failed-old", "review-new", "review-old"]);
+  });
+
   it("a pending gap means the document is not done", () => {
     const report = doc("report", { progress: progress({ total: 6, pending: 1, approved: 5, gaps: 1, pendingGaps: 1 }) });
     expect(groupDocuments([report]).attention).toHaveLength(1);

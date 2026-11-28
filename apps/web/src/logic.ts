@@ -17,6 +17,8 @@ export function groupDocuments(docs: DocumentSummaryDto[]): Record<ListGroup, Do
   const groups: Record<ListGroup, DocumentSummaryDto[]> = { attention: [], progress: [], done: [] };
   const newestFirst = [...docs].sort((a, b) => b.updatedAt.localeCompare(a.updatedAt) || a.id.localeCompare(b.id));
   for (const d of newestFirst) groups[listGroup(d)].push(d);
+  // Failed documents can't progress without someone: they go first.
+  groups.attention.sort((a, b) => Number(b.status === "failed") - Number(a.status === "failed"));
   return groups;
 }
 
