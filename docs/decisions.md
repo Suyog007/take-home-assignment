@@ -23,18 +23,20 @@ Changing a decision requires the owner's sign-off; record the change and the rea
 ## 2. Postgres is the only source of truth; Redis only delivers jobs
 
 - Upload = one transaction: document + version (PDF bytes, SHA-256) + extraction (`queued`).
-- Then enqueue with `jobId = extractionId` and respond immediately.
+- Then enqueue (job id = `<extractionId>-<attempt>`, see §3) and respond immediately with **202 Accepted** (the work happens after the response).
+- The API's Redis connection fails fast (offline queue disabled, short command timeout). If enqueue fails, the upload still returns 202 with the row `queued`; the reconciler enqueues it later.
 
-**Why:** a Redis failure or `FLUSHALL` can never lose anything that matters.
+**Why:** a Redis failure or `FLUSHALL` can never lose anything that matters, and an upload never waits on Redis. (ioredis would otherwise buffer commands while Redis is down and the upload would hang.)
 
 ## 3. Recovery
 
 - Reconciler on worker boot and every ~15s: re-enqueue extractions that are `queued`, or `extracting` with an expired lease.
 - The worker heartbeats its lease.
 - 3 attempts with backoff, then `failed` with the error stored.
+- **Postgres owns retry state:** `attempt` and `next_attempt_at` live on the extraction row. BullMQ runs with `attempts: 1`, `removeOnComplete` and `removeOnFail`. The job id carries the attempt number: `<extractionId>-<attempt>` (`-` rather than `:`, which BullMQ rejects in custom ids — verify against the installed version).
 - `POST /documents/:id/retry`.
 
-**Why:** one mechanism covers restart, a killed container and `FLUSHALL`, including a worker that dies while the rest keeps running.
+**Why:** one mechanism covers restart, a killed container and `FLUSHALL`, including a worker that dies while the rest keeps running. Retry state survives a flush, and a retry can never be silently swallowed by BullMQ deduplicating against a retained job with the same id.
 
 ## 4. Timeouts and shutdown
 
@@ -45,7 +47,7 @@ Changing a decision requires the owner's sign-off; record the change and the rea
 
 ## 5. Idempotency
 
-- BullMQ `jobId = extractionId`.
+- BullMQ job id = `<extractionId>-<attempt>` (one job per attempt; dedupes re-enqueues of the same attempt).
 - Unique `(version_id, field)`.
 - Guarded commit: values + status saved in one transaction, only if still `extracting` and owned by this attempt token.
 - Re-extracting an already-extracted version is refused.
@@ -58,23 +60,26 @@ Changing a decision requires the owner's sign-off; record the change and the rea
 - Reviews are append-only (`approved` / `corrected` with value + optional note + reviewer name); the latest wins.
 - Gaps can be corrected by filling in a value.
 - Optimistic concurrency: a review sends the latest review ID it saw; stale → 409.
+- A carried-over review is a **new review row** on the new version's value with `origin = carried_over` and `carried_from_review_id` pointing at the source review. Latest-wins and the 409 check work unchanged.
 
 **Why:** keeps provenance (LLM said X, human decided Y); carry-over always compares original extractions; concurrent reviewers can't overwrite each other blindly.
 
 ## 7. Reviewable version
 
 - The latest extracted version is reviewable; older versions are read-only.
+- "Latest extracted" is ordered by **version number**, not finish time (a late-finishing v1 never becomes reviewable again after v2 is extracted).
+- The review write and the carry-over commit both lock the document row (`SELECT … FOR UPDATE`), so they serialize.
 
-**Why:** while v2 extracts, the reviewer can keep working on v1, and nothing is lost.
+**Why:** while v2 extracts, the reviewer can keep working on v1, and nothing is lost — no review can slip in between "carry-over read v1's reviews" and "v1 became read-only".
 
 ## 8. Evidence validation
 
 - Normalize whitespace, line breaks and quotes on both sides, then require an exact substring match against that version's stored text.
-- Reject very short quotes; check the value appears in its quote.
+- Reject very short quotes; check the **raw value** (as written) appears in its quote.
 - Any failure → gap (`null` + reason).
 - The prompt asks for the full labelled line as evidence.
 
-**Why:** line-wrapped quotes would otherwise be false gaps (e.g. lease `twenty-four (24)\nmonths`), while fuzzy matching would let hallucinations through.
+**Why:** line-wrapped quotes would otherwise be false gaps (e.g. lease `twenty-four (24)\nmonths`), while fuzzy matching would let hallucinations through. The value check uses the raw value because a normalized date or amount (`2025-03-01`, `5230.29`) never appears word for word in the text.
 
 ## 9. Carry-over
 
@@ -82,6 +87,7 @@ Changing a decision requires the owner's sign-off; record the change and the rea
 - Base = the latest extracted version.
 - Evidence unchanged = normalized quotes equal **OR** the old quote appears verbatim in the new text.
 - Carry over only if evidence unchanged **AND** normalized values equal **AND** the old value was reviewed.
+- Runs under the document row lock (§7); the carried review is a new row (§6).
 - Otherwise pending, showing the previous value + review.
 - Gap → gap is pending.
 - Acceptance: invoice v2 gives exactly `due_date` and `total_amount` as pending.
@@ -99,7 +105,7 @@ Changing a decision requires the owner's sign-off; record the change and the rea
 ## 11. Storage
 
 - PDF bytes in Postgres (`bytea`).
-- Parse in the worker.
+- Parse in the worker with **unpdf** (pdf.js); gives clean single-spaced lines on the fixtures.
 - Store each version's text plus parser name/version.
 - Upload validation: PDF only, ≤10 MB, known type → otherwise 400. No extractable text → `failed`.
 
@@ -109,21 +115,22 @@ Changing a decision requires the owner's sign-off; record the change and the rea
 
 - Provider interface; a fake provider for dev and tests.
 - Fireworks via the OpenAI SDK (`baseURL https://api.fireworks.ai/inference/v1`), model from `.env`.
-- JSON-schema structured output built from `expected-fields.json`: `{value, evidence}` or `{value: null, gap_reason}`.
+- JSON-schema structured output built from `expected-fields.json`, **flat per field**: `{raw_value, evidence, gap_reason}`, all nullable. The either/or rule (value + evidence, or gap_reason) is enforced in zod, not the JSON schema.
 - Temperature 0; zod re-validation (invalid → `failed`).
-- Normalize dates/money/percent in code.
+- The LLM returns `raw_value` exactly as written; code normalizes dates/money/percent into `normalized_value`. **Both are stored.** Carry-over compares normalized; the UI shows normalized with raw visible.
+- **No API key → no silent fake.** Extraction goes `failed` with "LLM not configured — set FIREWORKS_API_KEY in .env and click Retry"; retry works once the key is added. The fake provider runs only when `LLM_PROVIDER=fake` is set explicitly, and the UI labels its output **FAKE**. Never an automatic fallback.
 - Prompt-injection defense: document text in clear delimiters; system prompt declares it untrusted data whose instructions must be ignored; evidence validation is the backstop.
 - Prompt versioning: template version constant (e.g. `extract-v1`), bumped on every change, stored on each extraction.
-- Full prompt, raw response, model used and token usage stored per extraction.
+- **`llm_calls` table, one row per call:** extraction, attempt, model, prompt version, prompt, raw response, tokens, latency, error. Failed and fallback calls are kept, never overwritten.
 
-**Why:** deterministic, testable normalization; a document can't hijack extraction; every value traces to the exact prompt and model.
+**Why:** deterministic, testable normalization; a flat schema is accepted by strict structured-output modes that handle `anyOf`/`oneOf` poorly; a document can't hijack extraction; every value traces to the exact prompt and model, including the calls that failed. The brief requires LLM-based extraction, so faking it silently would hide a misconfiguration.
 
 ## 13. Fallback model
 
 - Optional `FALLBACK_MODEL`.
 - Within each attempt: if the primary fails twice with provider errors (timeout, 429, 5xx), call the fallback. Never fall back because of gaps or failed validation.
 - That attempt counts toward the 3 attempts in §3.
-- Record which model produced each extraction.
+- Record which model produced each extraction (and every call in `llm_calls`).
 - No fallback set: retry, then `failed`.
 
 **Why:** survives provider outages without treating a correct "not found" as a failure.
@@ -132,7 +139,8 @@ Changing a decision requires the owner's sign-off; record the change and the rea
 
 - React Query polling (~2s), only while `queued` or `extracting`.
 - Document list (status, version, progress).
-- Detail view: value beside its quote, quote highlighted in the version text.
+- Detail view: normalized value beside its quote (raw value visible), quote highlighted in the version text.
+- FAKE badge on anything produced by the fake provider.
 - Approve/correct with reviewer name and optional note; gaps shown with reasons.
 - Carried-over visually distinct from pending; changed values show previous value + review.
 - Retry button on `failed`.
@@ -166,18 +174,19 @@ Changing a decision requires the owner's sign-off; record the change and the rea
 
 ---
 
-## Open items (proposed, not yet decided)
+## Design review amendments (2026-11-28)
 
-Raised during design review; each needs the owner's decision before it changes anything above.
+All open items from the first design review were accepted; the sections above already include them.
 
-- [ ] O1. Retry ownership: BullMQ retries vs Postgres-owned attempt counter/backoff.
-- [ ] O2. BullMQ jobId reuse across retries (retained jobs silently dedupe a re-add).
-- [ ] O3. Raw value-as-written + normalized value, both stored.
-- [ ] O4. LLM call log table (one row per call, incl. failed attempts and fallback calls).
-- [ ] O5. How a carried-over review is represented.
-- [ ] O6. Review vs carry-over race (row lock).
-- [ ] O7. Producer enqueue must not block when Redis is down.
-- [ ] O8. Read endpoints beyond the five in the brief (list, version history, version text).
-- [ ] O9. Structured-output schema shape (flat vs union) for provider compatibility.
-- [ ] O10. PDF parser library.
-- [ ] O11. Behaviour when no LLM API key is configured.
+- O1. **Retry ownership** → Postgres owns `attempt` / `next_attempt_at`; BullMQ `attempts: 1` + remove on complete/fail. (§3)
+- O2. **Job id reuse** → job id `<extractionId>-<attempt>`; a retry can't be deduped away. (§3, §5)
+- O3. **Raw + normalized value** → both stored; raw checked against quote, normalized compared for carry-over. (§8, §12)
+- O4. **LLM call log** → `llm_calls`, one row per call incl. failures and fallbacks. (§12)
+- O5. **Carried-over review** → new review row, `origin = carried_over`, `carried_from_review_id`. (§6)
+- O6. **Review vs carry-over race** → document row lock in both; latest extracted by version number. (§7)
+- O7. **Enqueue with Redis down** → fail-fast producer connection; upload still 202 + `queued`. (§2)
+- O8. **Read endpoints** → `GET /documents`, `GET /documents/:id/versions`, `GET /documents/:id/versions/:n` (text, values, reviews). Brief requires old versions to stay queryable; the UI needs a list.
+- O9. **Schema shape** → flat nullable `{raw_value, evidence, gap_reason}` + zod either/or. (§12)
+- O10. **Parser** → unpdf. (§11)
+- O11. **No API key** → visible `failed` with an actionable message; fake only via `LLM_PROVIDER=fake`, labelled FAKE. (§12)
+- Also: upload endpoints return **202 Accepted** instead of 201, since extraction happens after the response. (§2)
