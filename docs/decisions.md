@@ -174,6 +174,26 @@ Changing a decision requires the owner's sign-off; record the change and the rea
 
 ---
 
+## 18. Schema (M1)
+
+```
+documents 1─* document_versions 1─1 extractions 1─* llm_calls
+                     │                    │
+                     └──────1─* extracted_values *─1┘
+                                   │   └─ previous_value_id → same field in the carry-over base version
+                                   └─1─* reviews (append-only; based_on_review_id, carried_from_review_id)
+```
+
+- **One extraction per version** (unique `version_id`). Retries are attempts on that row; nothing ever creates a second extraction for a version.
+- **Current version** = highest `version_number`, allocated under the document row lock; not a stored pointer that could drift.
+- **`carry_over_result`** on each value records *why* it is carried or pending (`no_previous`, `carried_over`, `evidence_changed`, `value_changed`, `previous_unreviewed`, `gap`) — so "why does this need review?" is answerable from data, not recomputed.
+- **`evidence_start` / `evidence_end`** offsets into the version's `parsed_text`, for highlighting.
+- **Invariants enforced by Postgres**, not just code (migration SQL):
+  - value XOR gap: a value has raw + normalized + evidence + offsets and no gap reason; a gap has only a gap reason. Unverified evidence can't be stored by any code path.
+  - unique `(version_id, field_name)`; `extracting` requires attempt token + lease; `failed` requires a stored error; `corrected` requires a value; `carried_over` requires its source review.
+  - unique `(value_id, based_on_review_id) NULLS NOT DISTINCT` — backstop for the optimistic-concurrency 409, including two "first" reviews.
+- Postgres/Redis host ports 55432/56379 so a local install on the default ports can't shadow compose.
+
 ## Design review amendments (2026-11-28)
 
 All open items from the first design review were accepted; the sections above already include them.
