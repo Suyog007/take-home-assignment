@@ -5,6 +5,7 @@ import { Link, useParams, useSearchParams } from "react-router";
 import { api } from "../api.js";
 import { DocumentText } from "../components/DocumentText.js";
 import { ExtractionNotice } from "../components/ExtractionNotice.js";
+import { ReviewCooldownProvider } from "../components/ReviewCooldown.js";
 import { ProgressBar } from "../components/ProgressBar.js";
 import { FakeBadge, StatusBadge } from "../components/StatusBadge.js";
 import { UploadDialog } from "../components/UploadDialog.js";
@@ -23,6 +24,14 @@ const SECTION_TITLE: Record<Section, string> = {
 const COLLAPSED_BY_DEFAULT: Record<Section, boolean> = { needsReview: false, gaps: false, carriedOver: true, reviewed: true };
 
 export function DocumentDetail() {
+  return (
+    <ReviewCooldownProvider>
+      <DocumentDetailPage />
+    </ReviewCooldownProvider>
+  );
+}
+
+function DocumentDetailPage() {
   const { id = "" } = useParams();
   const [search, setSearch] = useSearchParams();
   const queryClient = useQueryClient();

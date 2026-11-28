@@ -6,6 +6,7 @@ import { useState } from "react";
 import { api, ApiRequestError } from "../api.js";
 import { fieldLabel, formatValue, rawIfDifferent } from "../format.js";
 import { isChanged } from "../logic.js";
+import { useReviewCooldown } from "./ReviewCooldown.js";
 import { useReviewerApi } from "./ReviewerProvider.js";
 
 interface Props {
@@ -32,6 +33,7 @@ export function describeReview(r: ReviewDto, fieldType: ValueWithHistoryDto["fie
 export function ValueCard({ value: v, documentId, versionNumber, readOnly, selected, onSelect, onVersionNotReviewable }: Props) {
   const queryClient = useQueryClient();
   const reviewer = useReviewerApi();
+  const cooldown = useReviewCooldown();
   const [mode, setMode] = useState<"idle" | "correct" | "confirmReplace">("idle");
   const [showNote, setShowNote] = useState(false);
   const [note, setNote] = useState("");
@@ -44,6 +46,7 @@ export function ValueCard({ value: v, documentId, versionNumber, readOnly, selec
     mutationFn: async (decision: "approved" | "corrected") => {
       const name = await reviewer.ensure();
       if (!name) throw new Error("cancelled");
+      cooldown.hold();
       return api.review(v.id, {
         decision,
         reviewer: name,
@@ -60,8 +63,11 @@ export function ValueCard({ value: v, documentId, versionNumber, readOnly, selec
       await queryClient.invalidateQueries({ queryKey: ["documents"] });
       await queryClient.invalidateQueries({ queryKey: ["document", documentId] });
       await queryClient.invalidateQueries({ queryKey: versionKey });
+      // The list has re-rendered (cards moved); keep buttons off a moment longer.
+      cooldown.releaseSoon();
     },
     onError: async (err) => {
+      cooldown.releaseSoon();
       if (err.message === "cancelled") return;
       if (err instanceof ApiRequestError && err.code === "stale_review") {
         // Someone else got there first: reload this value and say who.
@@ -90,6 +96,7 @@ export function ValueCard({ value: v, documentId, versionNumber, readOnly, selec
   const changed = isChanged(v);
   const carried = v.bucket === "carried_over";
   const correction = v.latestReview?.decision === "corrected" ? v.latestReview : null;
+  const busy = review.isPending || cooldown.active;
 
   return (
     <article className={`card${selected ? " card-selected" : ""}${v.bucket === "pending" ? " card-pending" : ""}${carried ? " card-carried" : ""}`} aria-label={fieldLabel(v.fieldName)}>
@@ -171,7 +178,7 @@ export function ValueCard({ value: v, documentId, versionNumber, readOnly, selec
             </div>
           </div>
           <div className="actions">
-            <button className="btn btn-primary" onClick={() => review.mutate("approved")} disabled={review.isPending}>
+            <button className="btn btn-primary" onClick={() => review.mutate("approved")} disabled={busy}>
               Replace correction
             </button>
             <button className="btn btn-ghost" onClick={() => setMode("idle")}>
@@ -196,7 +203,7 @@ export function ValueCard({ value: v, documentId, versionNumber, readOnly, selec
             <input value={note} onChange={(e) => setNote(e.target.value)} aria-label="Note" maxLength={2000} />
           </label>
           <div className="actions">
-            <button type="submit" className="btn btn-primary" disabled={!corrected.trim() || review.isPending}>
+            <button type="submit" className="btn btn-primary" disabled={!corrected.trim() || busy}>
               Save correction
             </button>
             <button type="button" className="btn btn-ghost" onClick={() => setMode("idle")}>
@@ -208,15 +215,15 @@ export function ValueCard({ value: v, documentId, versionNumber, readOnly, selec
         <div className="actions">
           {correction ? (
             // Approving would replace the correction with the extracted value: never one click.
-            <button className="btn" onClick={() => setMode("confirmReplace")} disabled={review.isPending}>
+            <button className="btn" onClick={() => setMode("confirmReplace")} disabled={busy}>
               {v.isGap ? "Mark as not in document…" : "Approve extracted value…"}
             </button>
           ) : (
-            <button className="btn btn-primary" onClick={() => review.mutate("approved")} disabled={review.isPending}>
+            <button className="btn btn-primary" onClick={() => review.mutate("approved")} disabled={busy}>
               {v.isGap ? "Confirm not in document" : v.bucket === "pending" ? "Approve" : "Approve again"}
             </button>
           )}
-          <button className="btn" onClick={() => setMode("correct")} disabled={review.isPending}>
+          <button className="btn" onClick={() => setMode("correct")} disabled={busy}>
             {v.isGap ? "Fill in…" : "Correct…"}
           </button>
           {showNote ? (

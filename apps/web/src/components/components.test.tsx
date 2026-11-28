@@ -4,6 +4,7 @@ import userEvent from "@testing-library/user-event";
 import type { ReactNode } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { doc, extraction, review, value } from "../__tests__/fixtures.js";
+import { ReviewCooldownProvider, SETTLE_MS } from "./ReviewCooldown.js";
 import { ReviewerProvider } from "./ReviewerProvider.js";
 import { UploadDialog } from "./UploadDialog.js";
 import { ValueCard } from "./ValueCard.js";
@@ -138,6 +139,22 @@ describe("ValueCard", () => {
     await userEvent.type(await screen.findByLabelText("Your name"), "Dana");
     await userEvent.click(screen.getByRole("button", { name: "Continue" }));
     await waitFor(() => expect(localStorage.getItem("lomi.reviewer")).toBe("Dana"));
+  });
+});
+
+describe("review cooldown (no double-approve when cards move)", () => {
+  it("after one approval, the other cards' buttons are disabled until the list has settled", async () => {
+    vi.stubGlobal("fetch", vi.fn(() => Promise.resolve(new Response(JSON.stringify({}), { status: 201 }))));
+    wrap(
+      <ReviewCooldownProvider>
+        {card(value("invoice_number"))}
+        {card(value("issue_date"))}
+      </ReviewCooldownProvider>,
+    );
+    const [first, second] = screen.getAllByRole("button", { name: "Approve" });
+    await userEvent.click(first!);
+    expect(second).toBeDisabled();
+    await waitFor(() => expect(second).toBeEnabled(), { timeout: SETTLE_MS + 1_000 });
   });
 });
 
