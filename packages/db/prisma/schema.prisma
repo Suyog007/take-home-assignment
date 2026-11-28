@@ -113,6 +113,9 @@ model Extraction {
   status    ExtractionStatus @default(queued)
 
   // Retry state is owned here, not by BullMQ, so it survives FLUSHALL.
+  // A manual retry starts a new run with fresh attempts; (run, attempt) never repeats,
+  // so job ids and llm_calls history stay unambiguous.
+  run           Int       @default(1)
   attempt       Int       @default(0)
   maxAttempts   Int       @default(3) @map("max_attempts")
   nextAttemptAt DateTime  @default(now()) @map("next_attempt_at") @db.Timestamptz(3)
@@ -146,6 +149,7 @@ model Extraction {
 model LlmCall {
   id            String               @id @default(uuid()) @db.Uuid
   extractionId  String               @map("extraction_id") @db.Uuid
+  run           Int
   attempt       Int
   provider      String
   model         String
@@ -162,7 +166,7 @@ model LlmCall {
 
   extraction Extraction @relation(fields: [extractionId], references: [id])
 
-  @@index([extractionId, attempt])
+  @@index([extractionId, run, attempt])
   @@map("llm_calls")
 }
 
