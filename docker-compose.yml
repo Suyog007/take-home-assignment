@@ -4,6 +4,7 @@ name: lomi-extraction
 services:
   postgres:
     image: postgres:17-alpine
+    restart: unless-stopped
     environment:
       POSTGRES_USER: lomi
       POSTGRES_PASSWORD: lomi
@@ -20,6 +21,7 @@ services:
 
   redis:
     image: redis:8-alpine
+    restart: unless-stopped
     ports:
       - "${REDIS_PORT:-56379}:6379"
     healthcheck:
