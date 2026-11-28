@@ -71,7 +71,7 @@ export function extractionNotice(e: ExtractionDto, isCurrent: boolean): Notice {
       return { tone: "error", title: `Extraction failed after ${e.attempt} attempt${e.attempt === 1 ? "" : "s"}`, detail: e.lastError ?? "unknown error", canRetry: isCurrent };
     case "extracting":
       if (e.heartbeatLost) {
-        return { tone: "warn", title: "Worker heartbeat lost, recovering…", detail: "The worker running this attempt stopped responding. It will be retried automatically within a few seconds.", canRetry: false };
+        return { tone: "warn", title: "Worker heartbeat lost, recovering…", detail: "The worker running this attempt stopped responding. It will be retried automatically as soon as a worker picks it up.", canRetry: false };
       }
       return { tone: "info", title: `Extracting · attempt ${e.attempt} of ${e.maxAttempts}`, detail: previous, canRetry: false };
     case "queued":

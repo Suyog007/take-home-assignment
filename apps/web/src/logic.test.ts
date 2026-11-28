@@ -84,7 +84,11 @@ describe("extraction notices", () => {
   });
 
   it("an expired lease says the heartbeat was lost (not a plain spinner)", () => {
-    expect(extractionNotice(extraction({ status: "extracting", heartbeatLost: true }), true)).toMatchObject({ tone: "warn", title: "Worker heartbeat lost, recovering…" });
+    expect(extractionNotice(extraction({ status: "extracting", heartbeatLost: true }), true)).toMatchObject({
+      tone: "warn",
+      title: "Worker heartbeat lost, recovering…",
+      detail: expect.stringMatching(/as soon as a worker picks it up/), // not a promise of "seconds" — no worker may be running
+    });
   });
 
   it("extracted: nothing to say", () => {
