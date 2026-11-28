@@ -1,0 +1,59 @@
+# CLAUDE.md
+
+PDF → LLM extraction → human review, with versioned re-extraction and review carry-over.
+Brief: `README.md`. Decisions (living record, feeds the final README): `docs/decisions.md`.
+
+## Hard rules
+
+- **Postgres is the only source of truth.** Redis only delivers jobs. Nothing a user can see, and nothing that must survive, lives only in Redis.
+- **Never keep unverified evidence.** A value whose normalized quote is not an exact substring of *that version's* stored text is a gap (`value: null` + reason). No fuzzy matching, ever.
+- **A gap is never a guess.** Missing field → gap with a reason.
+- **Failure is a state.** Every error path ends in a persisted status (`failed` + stored error), never only a log line or a thrown exception.
+- **Extracted values are immutable.** Reviews are append-only. Old versions are never deleted or mutated.
+- **Uploads never wait for the LLM or for Redis.**
+- **Don't change a decision in `docs/decisions.md` without asking the user first.** Don't silently add features or cut scope either; propose, then wait.
+- **No feature code without the user's approval of the plan/milestone.**
+- Secrets never committed; only `.env.example`.
+
+## Decisions (one line each; details in docs/decisions.md)
+
+1. **Monorepo** — `apps/{api,worker,web}`, `packages/{db,core,config}`; worker is killable/scalable alone, risky logic is pure and unit-testable.
+2. **Postgres = truth, Redis = delivery** — upload is one transaction (document + version w/ bytes + SHA-256 + queued extraction), then enqueue `jobId = extractionId`; FLUSHALL can't lose anything.
+3. **Recovery** — reconciler on worker boot + every ~15s re-enqueues queued / lease-expired extractions; heartbeat lease; 3 attempts with backoff then `failed`; `POST /documents/:id/retry`; one mechanism for restart, kill and flush.
+4. **Timeouts & shutdown** — hard LLM timeout (~60s), lease longer than timeout; graceful SIGTERM (stop taking jobs, finish or release); slow ≠ dead.
+5. **Idempotency** — jobId dedupe + unique `(version_id, field)` + guarded commit (only if still `extracting` and owned by this attempt token) + refuse re-extracting an extracted version; one layer per duplicate path.
+6. **Corrections = annotation** — immutable extracted value, append-only reviews (approved / corrected + value + note + reviewer), latest wins, gaps correctable, optimistic concurrency (stale latest-review id → 409); keeps provenance.
+7. **Reviewable version** — latest extracted version is reviewable, older are read-only; reviewers keep working on vN while vN+1 extracts.
+8. **Evidence validation** — normalize whitespace/line breaks/quotes on both sides, exact substring of that version's stored text, reject very short quotes, value must appear in its quote, any failure → gap; prompt asks for the full labelled line.
+9. **Carry-over** — computed in the same transaction as the new version's results; base = latest extracted version; evidence unchanged = normalized quotes equal OR old quote appears in new text; carry only if evidence unchanged AND normalized values equal AND old value was reviewed; else pending with previous value + review; gap→gap is pending. Invoice v2 must yield exactly `due_date`, `total_amount` pending.
+10. **New version mid-extraction = supersede** — new version is current immediately; old extraction cancelled (`superseded`) if queued, may finish as history if mid-run, never current; same SHA-256 as current version → 409.
+11. **Storage** — PDF bytes in Postgres (bytea); parse in worker; store each version's text + parser name/version; upload validation (PDF, ≤10 MB, known type → else 400); no extractable text → `failed`.
+12. **LLM** — provider interface + fake provider; Fireworks via OpenAI SDK, model from env; JSON-schema structured output from `expected-fields.json`; temperature 0; zod re-validation (invalid → failed); normalization in code; document text delimited and declared untrusted; prompt version constant stored per extraction; full prompt, raw response, model, token usage stored.
+13. **Fallback model** — optional `FALLBACK_MODEL`; within an attempt, after 2 provider errors (timeout/429/5xx) on primary, call fallback; never fall back on gaps/validation; counts toward the 3 attempts; record producing model.
+14. **UI** — React Query polling (~2s) only while queued/extracting; list (status, version, progress); detail with value beside quote and quote highlighted in version text; approve/correct with reviewer + note; gaps with reasons; carried-over distinct from pending; changed values show previous value + review; retry on failed.
+15. **Data rules** — money = decimal string + currency; percent as written; ISO dates; vendor_name as printed; manifest IDs are real document IDs, else UUIDs; progress buckets exclusive (pending/approved/corrected/carried_over), gaps also counted separately.
+16. **Running** — `docker compose up`: Postgres + Redis (healthchecks) → one-shot migrate → api, worker, web; idempotent seed of v1 ×3 through the real pipeline; `.env.example` only.
+17. **Quality** — pino logs with `extractionId` on every line; Vitest unit tests for core on real fixture text; integration tests on real Postgres/Redis (duplicates, FLUSHALL, supersede, v2 carry-over); GitHub Actions runs turbo lint/test/build.
+
+## Conventions
+
+- TypeScript strict everywhere, ESM.
+- `packages/core` has **no I/O** (no DB, Redis, network, fs). Apps orchestrate; core decides.
+- All DB access goes through `packages/db` (Prisma). Raw SQL only where Prisma can't express it, with a comment saying why.
+- Validate every boundary with zod: HTTP input, LLM output, env.
+- State transitions on extractions are conditional `UPDATE ... WHERE status = ... AND attempt_token = ...`, never read-then-write.
+- Every log line in the extraction path carries `extractionId` (and `documentId`, `versionId` where known).
+- Tests: Vitest. Unit tests next to code in `core`; integration tests run against real Postgres/Redis.
+- Commits: small, one concern each, conventional style (`feat:`, `fix:`, `test:`, `chore:`, `docs:`).
+
+## Commands
+
+Filled in as the scaffold lands (milestone M0). Intended:
+
+```sh
+pnpm install
+pnpm turbo run build
+pnpm turbo run test
+pnpm turbo run lint
+docker compose up
+```
