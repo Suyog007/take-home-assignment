@@ -39,3 +39,16 @@ export function timeAgo(iso: string | null, now = Date.now()): string {
   if (s < 3600) return `${Math.round(s / 60)} min ago`;
   return new Date(iso).toLocaleString();
 }
+
+/**
+ * Corrections that are valid but unusual enough to double-check before saving.
+ * A warning, not a rule: credit notes can be negative, a prorated term can be
+ * fractional — and the field definitions don't say which fields forbid it.
+ */
+export function correctionWarning(type: FieldType, input: string): string | null {
+  const v = input.trim();
+  if (type === "money" && (/^-|^\(.*\)$|\s-\d|-\$|\$-/.test(v))) return "This is a negative amount. Save it only if the document really shows a negative amount (e.g. a credit).";
+  if (type === "number" && /-\s*\d/.test(v)) return "This is a negative number. Is that right?";
+  if (type === "number" && /\d\.\d*[1-9]/.test(v)) return "This is not a whole number. Is that right?";
+  return null;
+}

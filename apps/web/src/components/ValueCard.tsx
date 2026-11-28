@@ -4,7 +4,7 @@ import type { ReviewDto, ValueWithHistoryDto } from "@lomi/core";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 import { api, ApiRequestError } from "../api.js";
-import { fieldLabel, formatValue, rawIfDifferent } from "../format.js";
+import { correctionWarning, fieldLabel, formatValue, rawIfDifferent } from "../format.js";
 import { isChanged } from "../logic.js";
 import { useReviewCooldown } from "./ReviewCooldown.js";
 import { useReviewerApi } from "./ReviewerProvider.js";
@@ -97,6 +97,7 @@ export function ValueCard({ value: v, documentId, versionNumber, readOnly, selec
   const carried = v.bucket === "carried_over";
   const correction = v.latestReview?.decision === "corrected" ? v.latestReview : null;
   const busy = review.isPending || cooldown.active;
+  const warning = mode === "correct" ? correctionWarning(v.fieldType, corrected) : null;
 
   return (
     <article className={`card${selected ? " card-selected" : ""}${v.bucket === "pending" ? " card-pending" : ""}${carried ? " card-carried" : ""}`} aria-label={fieldLabel(v.fieldName)}>
@@ -202,9 +203,14 @@ export function ValueCard({ value: v, documentId, versionNumber, readOnly, selec
             Note <span className="muted">(optional)</span>
             <input value={note} onChange={(e) => setNote(e.target.value)} aria-label="Note" maxLength={2000} />
           </label>
+          {warning ? (
+            <div className="notice notice-warn" role="status">
+              {warning}
+            </div>
+          ) : null}
           <div className="actions">
             <button type="submit" className="btn btn-primary" disabled={!corrected.trim() || busy}>
-              Save correction
+              {warning ? "Save anyway" : "Save correction"}
             </button>
             <button type="button" className="btn btn-ghost" onClick={() => setMode("idle")}>
               Cancel

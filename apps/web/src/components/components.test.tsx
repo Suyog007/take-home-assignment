@@ -92,6 +92,20 @@ describe("ValueCard", () => {
     await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(1));
   });
 
+  it("warns before saving a fractional term (but still allows it)", async () => {
+    wrap(card(value("term_months", { fieldType: "number", rawValue: "twenty-four (24)", normalizedValue: "24" })));
+    await userEvent.click(screen.getByRole("button", { name: "Correct…" }));
+    const input = screen.getByLabelText("Correct value");
+    await userEvent.clear(input);
+    await userEvent.type(input, "1.5");
+    expect(screen.getByText(/not a whole number/)).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Save anyway" })).toBeEnabled();
+    await userEvent.clear(input);
+    await userEvent.type(input, "36");
+    expect(screen.queryByText(/not a whole number/)).toBeNull();
+    expect(screen.getByRole("button", { name: "Save correction" })).toBeInTheDocument();
+  });
+
   it("hides the raw value when it's the same as the shown value", () => {
     wrap(card(value("issue_date", { fieldType: "date", rawValue: "2025-09-14", normalizedValue: "2025-09-14" })));
     expect(screen.queryByText(/from “/)).toBeNull();

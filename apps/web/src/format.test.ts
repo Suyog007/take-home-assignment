@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { formatValue, rawIfDifferent } from "./format.js";
+import { correctionWarning, formatValue, rawIfDifferent } from "./format.js";
 
 describe("formatValue", () => {
   it("groups money without floats and adds the currency; percent gets its sign", () => {
@@ -20,5 +20,24 @@ describe("rawIfDifferent", () => {
     expect(rawIfDifferent(v("date", "2025-09-14", "2025-09-14"))).toBeNull();
     expect(rawIfDifferent(v("string", "INV-2025-0847", "INV-2025-0847"))).toBeNull();
     expect(rawIfDifferent(v("percent", "4.2%", "4.2"))).toBeNull();
+  });
+});
+
+describe("correctionWarning", () => {
+  it("warns about negative money and negative or fractional numbers", () => {
+    expect(correctionWarning("money", "-5")).toMatch(/negative amount/);
+    expect(correctionWarning("money", "$-5.00")).toMatch(/negative amount/);
+    expect(correctionWarning("money", "-$5.00")).toMatch(/negative amount/);
+    expect(correctionWarning("money", "(1,000.00)")).toMatch(/negative amount/);
+    expect(correctionWarning("number", "1.5")).toMatch(/not a whole number/);
+    expect(correctionWarning("number", "-3")).toMatch(/negative number/);
+  });
+
+  it("says nothing for ordinary values", () => {
+    expect(correctionWarning("money", "$6,100.00")).toBeNull();
+    expect(correctionWarning("number", "24")).toBeNull();
+    expect(correctionWarning("number", "24.0")).toBeNull();
+    expect(correctionWarning("date", "2025-11-13")).toBeNull(); // hyphens in dates aren't minus signs
+    expect(correctionWarning("string", "INV-2025-0847")).toBeNull();
   });
 });
